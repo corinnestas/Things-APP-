@@ -48,7 +48,7 @@ export function scoreTask(task, today) {
   }
   if (task.start === 'inbox') {
     score += 3;
-    reasons.push('à trier (Inbox)');
+    reasons.push('à classer');
   }
   if (task.start === 'someday') {
     score -= 25;
@@ -130,7 +130,7 @@ export function summarize(store, { days = 7 } = {}) {
   L.push(`- **Aujourd'hui** : ${todayTasks.length} tâche${s(todayTasks.length)}${todayTasks.filter((t) => t.evening).length ? ` (dont ${todayTasks.filter((t) => t.evening).length} ce soir)` : ''}`);
   L.push(`- **En retard** : ${overdue.length}`);
   L.push(`- **Échéances dans les 7 jours** : ${dueSoon.length}`);
-  L.push(`- **Inbox à trier** : ${inbox.length}`);
+  L.push(`- **À classer** : ${inbox.length}`);
   L.push(`- **Terminées sur ${days} jours** : ${completed.length}`);
   L.push(`- **Temps suivi sur ${days} jours** : ${time.total_human}`);
   if (overdue.length) {
@@ -161,7 +161,7 @@ export function summarize(store, { days = 7 } = {}) {
     L.push('', '## Projets sans prochaine action');
     for (const p of stalled.slice(0, 8)) L.push(`- ${p.title}`);
   }
-  if (inbox.length > 5) L.push('', `💡 ${inbox.length} éléments attendent dans l'Inbox : un tri rapide aiderait.`);
+  if (inbox.length > 5) L.push('', `💡 ${inbox.length} éléments attendent dans « À classer » : un tri rapide aiderait.`);
 
   return {
     date: today,

@@ -123,12 +123,12 @@ const state = {
 };
 
 const VIEWS = {
-  inbox: { title: 'Inbox', icon: 'inbox' },
+  inbox: { title: 'À classer', icon: 'inbox' },
   today: { title: "Aujourd'hui", icon: 'today' },
   upcoming: { title: 'À venir', icon: 'upcoming' },
   anytime: { title: 'À tout moment', icon: 'anytime' },
   someday: { title: 'Un jour', icon: 'someday' },
-  logbook: { title: 'Journal', icon: 'logbook' },
+  logbook: { title: 'Archive', icon: 'logbook' },
   trash: { title: 'Corbeille', icon: 'trash' },
   time: { title: 'Temps passé', icon: 'time' },
   summary: { title: 'Résumé & priorités', icon: 'summary' },
@@ -316,7 +316,7 @@ function renderMain() {
     upcoming: 'Ce qui est planifié et les échéances à venir.',
     anytime: 'Tout ce que tu peux faire maintenant.',
     someday: 'Les idées et envies pour plus tard.',
-    logbook: 'Ce qui est terminé.',
+    logbook: 'Tout ce qui est terminé ou annulé.',
     trash: '',
   };
   const actions = v.type === 'trash' && state.tasks.length ? '<button class="btn danger" data-act="empty-trash">Vider la corbeille</button>' : '';
@@ -333,7 +333,7 @@ function renderMain() {
   if (v.type === 'anytime') return renderGrouped(state.tasks);
   if (v.type === 'someday') return renderGrouped(state.tasks);
   if (v.type === 'logbook') return renderLogbook();
-  if (v.type === 'inbox' && !state.tasks.length) return empty('📥', 'Inbox vide. Bravo !');
+  if (v.type === 'inbox' && !state.tasks.length) return empty('📥', 'Rien à classer. Bravo !');
   return renderList(state.tasks);
 }
 
@@ -394,7 +394,7 @@ function renderUpcoming() {
 }
 
 function renderLogbook() {
-  if (!state.tasks.length) return empty('📘', 'Le journal est vide pour le moment.');
+  if (!state.tasks.length) return empty('📘', 'L’archive est vide pour le moment.');
   const byDay = new Map();
   for (const t of state.tasks) {
     const d = (t.completed_at || '').slice(0, 10) ? isoDay(new Date(t.completed_at)) : '?';
@@ -797,7 +797,7 @@ function renderDetail(t) {
 
     <div class="d-field"><label>Quand</label><div class="d-row">
       <select id="d-when">
-        <option value="inbox" ${w === 'inbox' ? 'selected' : ''}>Inbox</option>
+        <option value="inbox" ${w === 'inbox' ? 'selected' : ''}>À classer</option>
         <option value="today" ${w === 'today' ? 'selected' : ''}>Aujourd'hui</option>
         <option value="evening" ${w === 'evening' ? 'selected' : ''}>Ce soir</option>
         <option value="anytime" ${w === 'anytime' ? 'selected' : ''}>À tout moment</option>
@@ -1122,8 +1122,8 @@ async function renderPalette(q) {
       add('Projets', r.projects.map((p) => ({ icon: ring(p.progress), label: p.title, sub: p.area_title || '', run: () => go({ type: 'project', id: p.id }) })));
       add('Zones', r.areas.map((a) => ({ icon: icon('area'), label: a.title, run: () => go({ type: 'area', id: a.id }) })));
       add('Tags', r.tags.map((t) => ({ icon: icon('tag'), label: t.title, run: () => go({ type: 'tag', name: t.title }) })));
-      add('Tâches', r.tasks.map((t) => ({ icon: `<span class="check ${t.status === 'completed' ? 'done' : ''}" style="width:14px;height:14px"></span>`, label: t.title, sub: t.project_title || t.area_title || (t.start === 'inbox' ? 'Inbox' : ''), cls: t.status !== 'open' ? 'is-done' : '', run: () => revealTask(t) })));
-      if (!r.tasks.length && !r.projects.length) add('Créer', [{ icon: icon('plus', 16, 'var(--accent)'), label: `Nouvelle tâche « ${q} » dans l’Inbox`, run: () => POST('/api/tasks', parseQuick(q)).then(() => { toast('Ajoutée à l’Inbox'); refresh(); }) }]);
+      add('Tâches', r.tasks.map((t) => ({ icon: `<span class="check ${t.status === 'completed' ? 'done' : ''}" style="width:14px;height:14px"></span>`, label: t.title, sub: t.project_title || t.area_title || (t.start === 'inbox' ? 'À classer' : ''), cls: t.status !== 'open' ? 'is-done' : '', run: () => revealTask(t) })));
+      if (!r.tasks.length && !r.projects.length) add('Créer', [{ icon: icon('plus', 16, 'var(--accent)'), label: `Nouvelle tâche « ${q} » dans À classer`, run: () => POST('/api/tasks', parseQuick(q)).then(() => { toast('Ajoutée à À classer'); refresh(); }) }]);
     } catch (e) { fail(e); }
   }
   box.innerHTML = html || '<div class="empty" style="padding:20px">Aucun résultat</div>';

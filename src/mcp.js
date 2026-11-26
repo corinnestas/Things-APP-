@@ -61,7 +61,7 @@ const projectOut = (p) => ({
 const TOOLS = [
   {
     name: 'list_tasks',
-    description: "Liste des tâches d'une vue : inbox, today, upcoming, anytime, someday, logbook (terminées), trash, ou filtrées par projet / zone / tag.",
+    description: "Liste des tâches d'une vue : inbox (À classer), today (Aujourd'hui), upcoming (À venir), anytime (À tout moment), someday (Un jour), logbook (Archive, terminées), trash (Corbeille), ou filtrées par projet / zone / tag.",
     inputSchema: obj({
       view: { type: 'string', enum: ['inbox', 'today', 'upcoming', 'anytime', 'someday', 'logbook', 'trash', 'all'], description: 'Vue (défaut : today, ou celle du filtre)' },
       project: PROJECT_REF,
@@ -84,7 +84,7 @@ const TOOLS = [
   },
   {
     name: 'create_task',
-    description: "Crée une tâche. Sans projet/zone ni 'when', elle va dans l'Inbox.",
+    description: "Crée une tâche. Sans projet/zone ni 'when', elle va dans « À classer » (inbox).",
     inputSchema: obj(
       {
         title: str('Titre'),
@@ -141,7 +141,7 @@ const TOOLS = [
   },
   {
     name: 'cancel_task',
-    description: 'Annule une tâche (elle part dans le Journal comme annulée).',
+    description: "Annule une tâche (elle part dans l'Archive comme annulée).",
     inputSchema: obj({ task: TASK_REF }, ['task']),
     run: (a) => taskOut(store.cancelTask(store.resolveTask(a.task).id)),
   },
@@ -260,7 +260,7 @@ const TOOLS = [
   {
     name: 'get_summary',
     description:
-      "Résumé de la situation : tâches du jour, en retard, échéances proches, Inbox, priorités, temps passé par projet, projets bloqués. Renvoie un texte prêt à lire et des données structurées. Utilise-le pour 'qu'est-ce que j'ai à faire', 'fais-moi un point', etc.",
+      "Résumé de la situation : tâches du jour, en retard, échéances proches, À classer, priorités, temps passé par projet, projets bloqués. Renvoie un texte prêt à lire et des données structurées. Utilise-le pour 'qu'est-ce que j'ai à faire', 'fais-moi un point', etc.",
     inputSchema: obj({ days: num('Période pour les stats de temps et les tâches terminées (défaut 7 jours)') }),
     run: (a) => summarize(store, a),
   },
@@ -268,7 +268,7 @@ const TOOLS = [
     name: 'prioritize',
     description:
       "Classe les tâches par priorité (échéances, retard, priorité, tags urgents, ancienneté…) avec les raisons. Sert à décider par quoi commencer. Tu peux ensuite ajuster avec update_task (priority, when).",
-    inputSchema: obj({ scope: { type: 'string', enum: ['active', 'today', 'all'], description: 'active (défaut) : disponible maintenant + Inbox + échéances à 7 jours' }, project: PROJECT_REF, area: AREA_REF, limit: num('Nombre de tâches (défaut 15)') }),
+    inputSchema: obj({ scope: { type: 'string', enum: ['active', 'today', 'all'], description: 'active (défaut) : disponible maintenant + À classer + échéances à 7 jours' }, project: PROJECT_REF, area: AREA_REF, limit: num('Nombre de tâches (défaut 15)') }),
     run: (a) => prioritize(store, a),
   },
   {
@@ -329,7 +329,7 @@ function handle(msg) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'ordo', title: 'Ordo — tâches et projets', version: VERSION },
         instructions:
-          "Ordo est le gestionnaire de tâches de l'utilisatrice (inspiré de Things : Inbox, Aujourd'hui, À venir, À tout moment, Un jour, Journal, projets, zones, tags). Utilise get_summary pour faire un point, prioritize pour décider quoi faire, et les outils de minuteur pour le suivi du temps par projet. Réponds en français.",
+          "Ordo est le gestionnaire de tâches de l'utilisatrice (inspiré de Things : À classer (vue inbox), Aujourd'hui, À venir, À tout moment, Un jour, Archive (vue logbook), projets, zones, tags). Utilise get_summary pour faire un point, prioritize pour décider quoi faire, et les outils de minuteur pour le suivi du temps par projet. Réponds en français.",
       };
     case 'ping':
       return {};

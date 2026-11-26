@@ -13,7 +13,7 @@ Tout tourne en local sur ton Mac. Tes données sont dans un seul fichier : `~/.o
 
 | Things 3 | Ordo |
 |---|---|
-| Inbox, Aujourd'hui (+ Ce soir), À venir, À tout moment, Un jour, Journal, Corbeille | ✅ mêmes vues |
+| À classer, Aujourd'hui (+ Ce soir), À venir, À tout moment, Un jour, Archive, Corbeille | ✅ mêmes vues |
 | Projets avec progression, sections (headings), notes, échéance, date de début | ✅ |
 | Zones (areas) regroupant projets et tâches | ✅ |
 | Tags, filtrage par tag | ✅ |
