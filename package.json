@@ -1,0 +1,17 @@
+{
+  "name": "ordo",
+  "version": "1.0.0",
+  "description": "Gestionnaire de tâches personnel (Inbox, Aujourd'hui, projets, zones, tags…) avec suivi du temps, résumés, priorisation, serveur MCP et import Things 3.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "mcp": "node --disable-warning=ExperimentalWarning src/mcp.js",
+    "import-things": "node --disable-warning=ExperimentalWarning src/import-things.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "setup-mcp": "node scripts/setup-mcp.js"
+  }
+}
