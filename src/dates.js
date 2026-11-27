@@ -77,3 +77,85 @@ export function resolveDay(input, ref = today()) {
   }
   throw new Error(`Date non reconnue : « ${input} » (exemples : today, demain, lundi, +3, 2026-12-01)`);
 }
+
+const MONTHS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+const WEEKDAYS_PLAIN = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+
+// Version tolérante pour le langage parlé (« dans 2 semaines », « le 3 décembre », « lundi prochain »…).
+// Renvoie null au lieu de lever une erreur.
+export function resolveDayLoose(input, ref = today()) {
+  if (input == null) return null;
+  let s = String(input)
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[.,!?]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(d'ici|d ici|avant|pour|le|la|au plus tard|des|dès)\s+/, '')
+    .replace(/^(le|la)\s+/, '');
+  if (!s) return null;
+  if (isIsoDate(s)) return s;
+  const direct = { 'aujourd hui': ref, "aujourd'hui": ref, aujourdhui: ref, 'ce soir': ref, ce_soir: ref, demain: addDays(ref, 1), 'demain soir': addDays(ref, 1), 'apres-demain': addDays(ref, 2), 'apres demain': addDays(ref, 2) };
+  if (direct[s]) return direct[s];
+  const dow = parseDate(ref).getDay();
+  const nextWeekday = (idx, minDiff = 1) => {
+    let diff = (idx - dow + 7) % 7;
+    if (diff < minDiff) diff += 7;
+    return addDays(ref, diff);
+  };
+  if (/^(la )?semaine prochaine$|^debut de semaine prochaine$/.test(s)) return nextWeekday(1);
+  if (/^(fin de (la )?semaine|ce week-?end|cette semaine)$/.test(s)) return dow === 5 || dow === 6 ? ref : nextWeekday(5, 0);
+  if (/^(le )?week-?end prochain$/.test(s)) return addDays(nextWeekday(6, 0), 7);
+  if (/^fin du mois$/.test(s)) {
+    const d = parseDate(ref);
+    return isoDate(new Date(d.getFullYear(), d.getMonth() + 1, 0));
+  }
+  if (/^(le )?mois prochain$|^debut du mois prochain$/.test(s)) {
+    const d = parseDate(ref);
+    return isoDate(new Date(d.getFullYear(), d.getMonth() + 1, 1));
+  }
+  let m = s.match(/^dans (\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|dix|quinze) (jours?|semaines?|mois)$/);
+  if (m) {
+    const words = { un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, dix: 10, quinze: 15 };
+    const n = Number(m[1]) || words[m[1]];
+    if (m[2].startsWith('mois')) return addMonths(ref, n);
+    return addDays(ref, m[2].startsWith('semaine') ? n * 7 : n);
+  }
+  m = s.match(/^(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)( prochain| en huit)?( soir| matin)?$/);
+  if (m) {
+    const base = nextWeekday(WEEKDAYS_PLAIN.indexOf(m[1]));
+    return m[2] === ' en huit' ? addDays(base, 7) : base;
+  }
+  m = s.match(/^(?:(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche) )?(\d{1,2}|1er|premier) (janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)(?: (\d{4}))?$/);
+  if (m) {
+    const day = /^\d+$/.test(m[1]) ? Number(m[1]) : 1;
+    const month = MONTHS.indexOf(m[2]);
+    const r = parseDate(ref);
+    let year = m[3] ? Number(m[3]) : r.getFullYear();
+    let cand = isoDate(new Date(year, month, day));
+    if (!m[3] && cand < ref) cand = isoDate(new Date(year + 1, month, day));
+    return cand;
+  }
+  try {
+    return resolveDay(s.replace(/ (soir|matin)$/, ''), ref);
+  } catch {
+    return null;
+  }
+}
+
+// Petit calendrier lisible pour aider un modèle de langage à convertir des dates sans calcul.
+export function calendarLines(ref = today(), days = 14) {
+  const out = [];
+  for (let i = 0; i < days; i++) {
+    const d = addDays(ref, i);
+    const wd = WEEKDAYS[parseDate(d).getDay()];
+    const tag = i === 0 ? " (aujourd'hui)" : i === 1 ? ' (demain)' : '';
+    out.push(`${wd} ${d.slice(8, 10)}/${d.slice(5, 7)} = ${d}${tag}`);
+  }
+  return out;
+}
+
+export function weekdayName(d) {
+  return WEEKDAYS[parseDate(d).getDay()];
+}

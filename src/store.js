@@ -297,6 +297,7 @@ export function createStore(db) {
         now(),
         now(),
       );
+      if (input.ai_origin) run('UPDATE tasks SET ai_origin = ?, ai_reason = ?, ai_touched_at = ? WHERE id = ?', String(input.ai_origin), input.ai_reason || null, now(), id);
       if (input.tags) setItemTags(id, toList(input.tags));
       for (const [i, item] of toList(input.checklist).entries()) {
         run('INSERT INTO checklist_items (id, task_id, title, position) VALUES (?, ?, ?, ?)', randomUUID(), id, item, i + 1);
@@ -312,7 +313,14 @@ export function createStore(db) {
       if (patch.title !== undefined) {
         if (!String(patch.title).trim()) throw new Error('Le titre ne peut pas être vide');
         sets.title = String(patch.title).trim();
+        // Réécrite à la main : la tâche devient « la tienne ».
+        if (!patch.by_ai && sets.title !== task.title) Object.assign(sets, { ai_origin: null, ai_reason: null, ai_touched_at: null });
       }
+      if (patch.by_ai) {
+        sets.ai_touched_at = now();
+        if (patch.ai_reason) sets.ai_reason = String(patch.ai_reason);
+      }
+      if (patch.ai_origin !== undefined) sets.ai_origin = patch.ai_origin || null;
       if (patch.notes !== undefined) sets.notes = patch.notes || '';
       if (patch.project_id !== undefined || patch.project !== undefined) {
         const ref = patch.project_id !== undefined ? patch.project_id : patch.project;
@@ -543,11 +551,12 @@ export function createStore(db) {
         input.deadline ? resolveDay(input.deadline) : null,
         nextPosition('projects'), now(), now(),
       );
+      if (input.ai_origin) run('UPDATE projects SET ai_origin = ? WHERE id = ?', String(input.ai_origin), id);
       if (input.tags) setItemTags(id, toList(input.tags));
       for (const [i, h] of toList(input.headings).entries()) {
         run('INSERT INTO headings (id, project_id, title, position) VALUES (?, ?, ?, ?)', randomUUID(), id, h, i + 1);
       }
-      for (const t of toList(input.tasks)) createTaskInTx({ title: t, project_id: id });
+      for (const t of toList(input.tasks)) createTaskInTx({ title: t, project_id: id, ai_origin: input.ai_origin, ai_reason: input.ai_reason });
       return getProject(id, { withTasks: true });
     });
   }
@@ -556,8 +565,8 @@ export function createStore(db) {
   function createTaskInTx(input) {
     const id = randomUUID();
     run(
-      `INSERT INTO tasks (id, title, project_id, start, position, created_at, updated_at) VALUES (?, ?, ?, 'anytime', ?, ?, ?)`,
-      id, input.title, input.project_id, nextPosition('tasks'), now(), now(),
+      `INSERT INTO tasks (id, title, project_id, start, position, created_at, updated_at, ai_origin, ai_reason) VALUES (?, ?, ?, 'anytime', ?, ?, ?, ?, ?)`,
+      id, input.title, input.project_id, nextPosition('tasks'), now(), now(), input.ai_origin || null, input.ai_reason || null,
     );
     return id;
   }
@@ -635,18 +644,25 @@ export function createStore(db) {
 
   // ---------- Zones ----------
   function listAreas() {
+    const secs = Object.fromEntries(
+      all(`SELECT COALESCE(e.area_id, p.area_id, k.area_id) AS aid,
+                  SUM((julianday(COALESCE(e.ended_at, ?)) - julianday(e.started_at)) * 86400) AS s
+           FROM time_entries e LEFT JOIN projects p ON p.id = e.project_id LEFT JOIN tasks k ON k.id = e.task_id
+           GROUP BY aid`, now()).map((r) => [r.aid, Math.round(r.s || 0)]),
+    );
     return all(`
       SELECT a.*,
         (SELECT COUNT(*) FROM projects p WHERE p.area_id = a.id AND p.status = 'open' AND p.trashed = 0) AS open_projects,
         (SELECT COUNT(*) FROM tasks k WHERE k.area_id = a.id AND k.project_id IS NULL AND k.status = 'open' AND k.trashed = 0) AS open_tasks
-      FROM areas a ORDER BY a.position, a.title`);
+      FROM areas a ORDER BY a.position, a.title`).map((a) => ({ ...a, time_spent_seconds: secs[a.id] || 0 }));
   }
 
   function createArea(input) {
     const title = typeof input === 'string' ? input : input?.title;
     if (!title || !String(title).trim()) throw new Error('Le titre est obligatoire');
     const id = randomUUID();
-    run('INSERT INTO areas (id, title, position, created_at) VALUES (?, ?, ?, ?)', id, String(title).trim(), nextPosition('areas'), now());
+    const color = (typeof input === 'object' && input.color) || AREA_COLORS[all('SELECT id FROM areas').length % AREA_COLORS.length];
+    run('INSERT INTO areas (id, title, position, created_at, color, notes, ai_origin) VALUES (?, ?, ?, ?, ?, ?, ?)', id, String(title).trim(), nextPosition('areas'), now(), color, (typeof input === 'object' && input.notes) || '', (typeof input === 'object' && input.ai_origin) || null);
     return get('SELECT * FROM areas WHERE id = ?', id);
   }
 
@@ -654,6 +670,8 @@ export function createStore(db) {
     const a = resolveArea(ref);
     if (patch.title !== undefined) run('UPDATE areas SET title = ? WHERE id = ?', String(patch.title).trim(), a.id);
     if (patch.position !== undefined) run('UPDATE areas SET position = ? WHERE id = ?', Number(patch.position), a.id);
+    if (patch.color !== undefined) run('UPDATE areas SET color = ? WHERE id = ?', patch.color || null, a.id);
+    if (patch.notes !== undefined) run('UPDATE areas SET notes = ? WHERE id = ?', patch.notes || '', a.id);
     return get('SELECT * FROM areas WHERE id = ?', a.id);
   }
 
@@ -701,13 +719,24 @@ export function createStore(db) {
   }
 
   // ---------- Suivi du temps ----------
+  // Une entrée de temps se rattache à une tâche, une mission (projects) et/ou un projet (areas).
+  const ENTRY_SELECT = `
+    SELECT e.*, k.title AS task_title, p.title AS project_title,
+           COALESCE(e.area_id, p.area_id, k.area_id) AS area_ref, a.title AS area_title, a.color AS area_color
+    FROM time_entries e
+    LEFT JOIN tasks k ON k.id = e.task_id
+    LEFT JOIN projects p ON p.id = e.project_id
+    LEFT JOIN areas a ON a.id = COALESCE(e.area_id, p.area_id, k.area_id)`;
+
   function runningTimer() {
-    const e = get(`
-      SELECT e.*, k.title AS task_title, p.title AS project_title
-      FROM time_entries e LEFT JOIN tasks k ON k.id = e.task_id LEFT JOIN projects p ON p.id = e.project_id
-      WHERE e.ended_at IS NULL ORDER BY e.started_at DESC LIMIT 1`);
+    const e = get(`${ENTRY_SELECT} WHERE e.ended_at IS NULL ORDER BY e.started_at DESC LIMIT 1`);
     if (!e) return null;
-    return { ...e, elapsed_seconds: Math.round((Date.now() - Date.parse(e.started_at)) / 1000) };
+    const elapsed = Math.round((Date.now() - Date.parse(e.started_at)) / 1000);
+    return {
+      ...e,
+      elapsed_seconds: elapsed,
+      remaining_seconds: e.planned_minutes ? Math.max(0, e.planned_minutes * 60 - elapsed) : null,
+    };
   }
 
   function stopTimerIf(pred) {
@@ -716,19 +745,34 @@ export function createStore(db) {
     return null;
   }
 
-  function startTimer(input = {}) {
+  function resolveTimeTarget(input) {
     let taskId = null;
     let projectId = null;
+    let areaId = null;
     if (input.task_id || input.task) {
       const t = input.task_id ? getTask(input.task_id) : findTaskByTitle(input.task);
       taskId = t.id;
       projectId = t.project_id;
+      areaId = t.project_id ? null : t.area_id;
     }
-    if (input.project_id || input.project) projectId = resolveProject(input.project_id || input.project).id;
-    if (!taskId && !projectId) throw new Error('Indique une tâche ou un projet pour démarrer le minuteur');
+    if (input.project_id || input.project) {
+      projectId = resolveProject(input.project_id || input.project).id;
+      areaId = null;
+    }
+    if (input.area_id || input.area) areaId = resolveArea(input.area_id || input.area).id;
+    return { taskId, projectId, areaId };
+  }
+
+  function startTimer(input = {}) {
+    const { taskId, projectId, areaId } = resolveTimeTarget(input);
+    const focus = Number(input.focus_minutes) || 0;
+    if (!taskId && !projectId && !areaId && !focus) throw new Error('Indique une tâche, une mission ou un projet pour démarrer le minuteur');
     const stopped = runningTimer() ? stopTimer() : null;
     const id = randomUUID();
-    run('INSERT INTO time_entries (id, task_id, project_id, started_at, note) VALUES (?, ?, ?, ?, ?)', id, taskId, projectId, now(), input.note || '');
+    run(
+      'INSERT INTO time_entries (id, task_id, project_id, area_id, started_at, note, kind, planned_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      id, taskId, projectId, areaId, now(), input.note || '', focus ? 'focus' : 'work', focus || null,
+    );
     return { running: runningTimer(), stopped_previous: stopped };
   }
 
@@ -737,26 +781,22 @@ export function createStore(db) {
     if (!r) return null;
     run('UPDATE time_entries SET ended_at = ? WHERE id = ?', now(), r.id);
     const e = get('SELECT * FROM time_entries WHERE id = ?', r.id);
-    return { ...r, ended_at: e.ended_at, duration_seconds: Math.round((Date.parse(e.ended_at) - Date.parse(e.started_at)) / 1000), elapsed_seconds: undefined };
+    return { ...r, ended_at: e.ended_at, duration_seconds: Math.round((Date.parse(e.ended_at) - Date.parse(e.started_at)) / 1000), elapsed_seconds: undefined, remaining_seconds: undefined };
   }
 
   function logTime(input = {}) {
     const minutes = Number(input.minutes);
     if (!(minutes > 0)) throw new Error('Indique une durée en minutes (> 0)');
-    let taskId = null;
-    let projectId = null;
-    if (input.task_id || input.task) {
-      const t = input.task_id ? getTask(input.task_id) : findTaskByTitle(input.task);
-      taskId = t.id;
-      projectId = t.project_id;
-    }
-    if (input.project_id || input.project) projectId = resolveProject(input.project_id || input.project).id;
-    if (!taskId && !projectId) throw new Error('Indique une tâche ou un projet');
+    const { taskId, projectId, areaId } = resolveTimeTarget(input);
+    if (!taskId && !projectId && !areaId) throw new Error('Indique une tâche, une mission ou un projet');
     const day = input.date ? resolveDay(input.date) : today();
     const end = day === today() ? new Date() : new Date(`${day}T18:00:00`);
     const start = new Date(end.getTime() - minutes * 60000);
     const id = randomUUID();
-    run('INSERT INTO time_entries (id, task_id, project_id, started_at, ended_at, note) VALUES (?, ?, ?, ?, ?, ?)', id, taskId, projectId, start.toISOString(), end.toISOString(), input.note || '');
+    run(
+      'INSERT INTO time_entries (id, task_id, project_id, area_id, started_at, ended_at, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      id, taskId, projectId, areaId, start.toISOString(), end.toISOString(), input.note || '',
+    );
     return get('SELECT * FROM time_entries WHERE id = ?', id);
   }
 
@@ -771,38 +811,51 @@ export function createStore(db) {
     return { from: f, to: t, fromIso: new Date(`${f}T00:00:00`).toISOString(), toIso: new Date(`${addDays(t, 1)}T00:00:00`).toISOString() };
   }
 
-  function timeEntries({ from, to, project, project_id } = {}) {
+  function timeEntries({ from, to, project, project_id, area, area_id } = {}) {
     const b = rangeBounds(from, to);
-    const params = [now(), b.fromIso, b.toIso];
+    const params = [b.fromIso, b.toIso];
     let extra = '';
     if (project || project_id) {
-      extra = ' AND e.project_id = ?';
+      extra += ' AND e.project_id = ?';
       params.push(resolveProject(project_id || project).id);
     }
-    return all(
-      `SELECT e.*, k.title AS task_title, p.title AS project_title,
-              ROUND((julianday(COALESCE(e.ended_at, ?)) - julianday(e.started_at)) * 86400) AS duration_seconds
-       FROM time_entries e LEFT JOIN tasks k ON k.id = e.task_id LEFT JOIN projects p ON p.id = e.project_id
-       WHERE e.started_at >= ? AND e.started_at < ? ${extra}
-       ORDER BY e.started_at DESC`,
-      ...params,
-    );
+    if (area || area_id) {
+      extra += ' AND COALESCE(e.area_id, p.area_id, k.area_id) = ?';
+      params.push(resolveArea(area_id || area).id);
+    }
+    const nowIso = now();
+    return all(`${ENTRY_SELECT} WHERE e.started_at >= ? AND e.started_at < ? ${extra} ORDER BY e.started_at DESC`, ...params).map((e) => ({
+      ...e,
+      duration_seconds: Math.round((Date.parse(e.ended_at || nowIso) - Date.parse(e.started_at)) / 1000),
+    }));
   }
 
   function timeReport(opts = {}) {
     const b = rangeBounds(opts.from, opts.to);
     const entries = timeEntries(opts);
+    const byArea = {};
     const byProject = {};
     const byDay = {};
     const byTask = {};
     let total = 0;
+    let focus = 0;
+    let focusSessions = 0;
     for (const e of entries) {
       const s = e.duration_seconds || 0;
       total += s;
-      const pk = e.project_id || '_none';
-      byProject[pk] ||= { project_id: e.project_id, project_title: e.project_title || 'Sans projet', seconds: 0, entries: 0 };
-      byProject[pk].seconds += s;
-      byProject[pk].entries += 1;
+      if (e.kind === 'focus') {
+        focus += s;
+        focusSessions += 1;
+      }
+      const ak = e.area_ref || '_none';
+      byArea[ak] ||= { area_id: e.area_ref, area_title: e.area_title || 'Sans projet', color: e.area_color, seconds: 0, entries: 0 };
+      byArea[ak].seconds += s;
+      byArea[ak].entries += 1;
+      if (e.project_id) {
+        byProject[e.project_id] ||= { project_id: e.project_id, project_title: e.project_title, area_title: e.area_title, seconds: 0, entries: 0 };
+        byProject[e.project_id].seconds += s;
+        byProject[e.project_id].entries += 1;
+      }
       const day = new Date(e.started_at).toLocaleDateString('sv-SE');
       byDay[day] = (byDay[day] || 0) + s;
       if (e.task_id) {
@@ -810,17 +863,101 @@ export function createStore(db) {
         byTask[e.task_id].seconds += s;
       }
     }
-    const projects = Object.values(byProject).sort((a, b) => b.seconds - a.seconds).map((p) => ({ ...p, share: total ? p.seconds / total : 0, human: humanDuration(p.seconds) }));
+    const withShare = (x) => ({ ...x, share: total ? x.seconds / total : 0, human: humanDuration(x.seconds) });
     return {
       from: b.from,
       to: b.to,
       total_seconds: total,
       total_human: humanDuration(total),
-      projects,
+      focus_seconds: focus,
+      focus_sessions: focusSessions,
+      areas: Object.values(byArea).sort((a, c) => c.seconds - a.seconds).map(withShare),
+      projects: Object.values(byProject).sort((a, c) => c.seconds - a.seconds).map(withShare),
       days: Object.entries(byDay).sort().map(([day, seconds]) => ({ day, seconds, human: humanDuration(seconds) })),
-      top_tasks: Object.values(byTask).sort((a, b) => b.seconds - a.seconds).slice(0, 10).map((t) => ({ ...t, human: humanDuration(t.seconds) })),
+      top_tasks: Object.values(byTask).sort((a, c) => c.seconds - a.seconds).slice(0, 10).map((t) => ({ ...t, human: humanDuration(t.seconds) })),
       running: runningTimer(),
     };
+  }
+
+  // ---------- Réglages ----------
+  function getSettings() {
+    const out = structuredClone(DEFAULT_SETTINGS);
+    for (const r of all('SELECT key, value FROM settings')) {
+      try {
+        out[r.key] = JSON.parse(r.value);
+      } catch {}
+    }
+    return out;
+  }
+
+  function updateSettings(patch = {}) {
+    for (const [k, v] of Object.entries(patch)) {
+      if (!(k in DEFAULT_SETTINGS)) throw new Error(`Réglage inconnu : ${k}`);
+      run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, JSON.stringify(v));
+    }
+    return getSettings();
+  }
+
+  // ---------- Notifications (historique) ----------
+  function addNotification({ kind, title, body = '', task_id = null, dedupe = null }) {
+    const r = run(
+      'INSERT OR IGNORE INTO notifications (created_at, kind, title, body, task_id, dedupe) VALUES (?, ?, ?, ?, ?, ?)',
+      now(), kind, title, body, task_id, dedupe,
+    );
+    return r.changes ? get('SELECT * FROM notifications WHERE id = ?', r.lastInsertRowid) : null;
+  }
+
+  function listNotifications({ since = 0, limit = 50 } = {}) {
+    return all('SELECT * FROM notifications WHERE id > ? ORDER BY id DESC LIMIT ?', Number(since) || 0, Number(limit) || 50);
+  }
+
+  // ---------- Capteur d'activité ----------
+  function recordActivity({ minute, app, idle }) {
+    run(
+      'INSERT INTO activity (minute, app, idle) VALUES (?, ?, ?) ON CONFLICT(minute) DO UPDATE SET app = excluded.app, idle = excluded.idle',
+      minute, app || null, idle ? 1 : 0,
+    );
+  }
+
+  function activityForDay(day = today()) {
+    const from = new Date(`${day}T00:00:00`).toISOString();
+    const to = new Date(`${addDays(day, 1)}T00:00:00`).toISOString();
+    return all('SELECT * FROM activity WHERE minute >= ? AND minute < ? ORDER BY minute', from, to);
+  }
+
+  function clearActivity() {
+    run('DELETE FROM activity');
+    return { ok: true };
+  }
+
+  // ---------- Marquage IA ----------
+  const SNAP_COLS = ['title', 'notes', 'project_id', 'area_id', 'heading_id', 'start', 'start_date', 'evening', 'deadline', 'reminder', 'priority', 'status', 'completed_at', 'trashed', 'ai_origin', 'ai_reason', 'ai_touched_at'];
+
+  function taskSnapshot(id) {
+    const row = get(`SELECT ${SNAP_COLS.join(', ')} FROM tasks WHERE id = ?`, id);
+    if (!row) return null;
+    return { ...row, tags: all('SELECT t.title FROM item_tags it JOIN tags t ON t.id = it.tag_id WHERE it.item_id = ?', id).map((r) => r.title), checklist_ids: all('SELECT id FROM checklist_items WHERE task_id = ?', id).map((r) => r.id) };
+  }
+
+  function restoreTask(id, snap) {
+    if (!snap) return null;
+    return tx(() => {
+      const cols = SNAP_COLS.filter((c) => c in snap);
+      run(`UPDATE tasks SET ${cols.map((c) => `${c} = ?`).join(', ')}, updated_at = ? WHERE id = ?`, ...cols.map((c) => snap[c]), now(), id);
+      if (snap.tags) setItemTags(id, snap.tags);
+      if (snap.checklist_ids) {
+        const keep = new Set(snap.checklist_ids);
+        for (const r of all('SELECT id FROM checklist_items WHERE task_id = ?', id)) if (!keep.has(r.id)) run('DELETE FROM checklist_items WHERE id = ?', r.id);
+      }
+      return getTask(id);
+    });
+  }
+
+  // « Je garde » : la tâche proposée par l'IA est adoptée et perd son marquage.
+  function adoptTask(id) {
+    getTask(id);
+    run('UPDATE tasks SET ai_origin = NULL, ai_reason = NULL, ai_touched_at = NULL, updated_at = ? WHERE id = ?', now(), id);
+    return getTask(id);
   }
 
   function findTaskByTitle(title) {
@@ -850,8 +987,41 @@ export function createStore(db) {
     listTags, ensureTag, updateTag, deleteTag, setItemTags,
     search, counts, dueReminders,
     runningTimer, startTimer, stopTimer, logTime, deleteTimeEntry, timeEntries, timeReport,
+    getSettings, updateSettings, addNotification, listNotifications,
+    taskSnapshot, restoreTask, adoptTask,
+    recordActivity, activityForDay, clearActivity,
   };
 }
+
+export const AREA_COLORS = ['#356b5c', '#c0663a', '#4a74b5', '#a2508f', '#b8932f', '#5d8a3a', '#7a5cc2', '#c2474f'];
+
+export const DEFAULT_SETTINGS = {
+  notifications_enabled: true,        // notifications Mac natives (et dans l'app)
+  morning_briefing: '09:00',          // « tes priorités du jour » ('' = désactivé)
+  priority_reminders: ['11:30', '15:30'], // rappels de priorités dans la journée
+  break_after_minutes: 50,            // rappel de pause après X min de travail continu (0 = désactivé)
+  focus_minutes: 25,                  // durée d'une session focus (Pomodoro)
+  short_break_minutes: 5,
+  long_break_minutes: 15,
+  daily_report_time: '18:30',         // notification du rapport du soir ('' = désactivé)
+  workdays: [1, 2, 3, 4, 5],          // jours où les rappels de priorités / pauses sont actifs (0 = dimanche)
+  quiet_start: '20:00',               // pas de rappel de pause / priorités en dehors de ces heures
+  quiet_end: '08:00',
+  daily_focus_goal_minutes: 240,      // objectif de temps concentré par jour (pour le score)
+  activity_sensor: false,             // capteur d'activité (app au premier plan + inactivité), local uniquement
+  idle_threshold_minutes: 5,
+  ai_enabled: true,                   // IA locale (Ollama)
+  ai_url: 'http://127.0.0.1:11434',
+  ai_model: 'qwen3.6:27b-q4_K_M',
+  ai_morning_time: '08:00',           // briefing IA généré automatiquement à partir de cette heure (ou à l'ouverture)
+  ai_keep_alive: '5m',                // durée pendant laquelle le modèle reste en mémoire après usage
+  ai_num_ctx: 6144,                   // contexte réduit = moins de mémoire = plus de modèle sur la puce graphique
+  ai_autopilot: true,                 // l'IA range la journée elle-même le matin (marqué en dégradé, annulable)
+  user_name: '',                      // prénom utilisé par l'IA (facultatif)
+  starter_projects: [],               // projets proposés au premier lancement (vide = exemples génériques)
+  whisper_bin: '',                    // chemin de whisper-cli ('' = détection automatique)
+  whisper_model: '',                  // chemin du modèle ggml ('' = détection automatique dans ~/.ordo/models)
+};
 
 export function humanDuration(seconds) {
   const s = Math.round(seconds || 0);

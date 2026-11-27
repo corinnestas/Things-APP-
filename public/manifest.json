@@ -1,0 +1,9 @@
+{
+  "name": "Ordo",
+  "short_name": "Ordo",
+  "start_url": "/#/today",
+  "display": "standalone",
+  "background_color": "#1e1f22",
+  "theme_color": "#356b5c",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

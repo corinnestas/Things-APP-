@@ -93,8 +93,15 @@ const ICONS = {
   bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/>',
   checklist: '<path d="M4 6l2 2 3-3M4 13l2 2 3-3M12 7h8M12 14h8M12 20h8"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+  matrix: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
+  report: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  focus: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
+  undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+  bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
 };
-const COLORS = { inbox: '#4a8fd6', today: 'var(--today)', upcoming: '#d0564b', anytime: '#4f9b8a', someday: 'var(--someday)', logbook: '#5d9a5a', trash: 'var(--muted)', time: 'var(--accent)', summary: '#8a6fc4', settings: 'var(--muted)', area: 'var(--muted)', tag: 'var(--muted)' };
+const COLORS = { ai: '#9b6bff', sparkle: '#9b6bff', matrix: '#d0564b', report: '#e08a3c', focus: '#d0564b', inbox: '#4a8fd6', today: 'var(--today)', upcoming: '#d0564b', anytime: '#4f9b8a', someday: 'var(--someday)', logbook: '#5d9a5a', trash: 'var(--muted)', time: 'var(--accent)', summary: '#8a6fc4', settings: 'var(--muted)', area: 'var(--muted)', tag: 'var(--muted)' };
 function icon(name, size = 16, color) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color || COLORS[name] || 'currentColor'}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 }
@@ -132,6 +139,9 @@ const VIEWS = {
   trash: { title: 'Corbeille', icon: 'trash' },
   time: { title: 'Temps passé', icon: 'time' },
   summary: { title: 'Résumé & priorités', icon: 'summary' },
+  report: { title: 'Rapport du jour', icon: 'report' },
+  matrix: { title: 'Matrice des priorités', icon: 'matrix' },
+  ai: { title: 'Assistant IA', icon: 'sparkle' },
   settings: { title: 'Réglages & import', icon: 'settings' },
 };
 
@@ -223,7 +233,10 @@ function renderSidebar() {
     item('logbook'),
     '<div class="nav-gap"></div>',
     item('summary'),
+    item('report'),
+    item('matrix'),
     item('time'),
+    item('ai', state.aiBusy ? '✦' : ''),
   ].join('');
 
   const byArea = new Map(state.areas.map((a) => [a.id, []]));
@@ -234,7 +247,7 @@ function renderSidebar() {
   let html = '';
   if (loose.length) html += `<div class="nav-section">${loose.map(projItem).join('')}</div>`;
   for (const a of state.areas) {
-    html += `<div class="nav-section">${navItem({ label: a.title, iconHtml: icon('area'), active: v.type === 'area' && v.id === a.id, cls: 'area', attrs: `data-area="${a.id}" data-drop="area:${a.id}"` })}${byArea.get(a.id).map(projItem).join('')}</div>`;
+    html += `<div class="nav-section">${navItem({ label: a.title, iconHtml: areaDot(a), count: a.open_tasks || '', active: v.type === 'area' && v.id === a.id, cls: `area ${a.ai_origin ? 'ai-text' : ''}`, attrs: `data-area="${a.id}" data-drop="area:${a.id}"` })}${byArea.get(a.id).map(projItem).join('')}</div>`;
   }
   const tags = state.tags.filter((t) => t.open_count > 0 || (v.type === 'tag' && v.name === t.title));
   if (tags.length) {
@@ -260,20 +273,24 @@ function renderTimer() {
   if (!t) { pill.hidden = true; return; }
   pill.hidden = false;
   t._startMs = Date.parse(t.started_at);
-  pill.innerHTML = `${icon('time', 16, '#fff')}<span class="t-title" title="${esc(t.task_title || t.project_title)}">${esc(t.task_title || t.project_title || 'Minuteur')}</span><span class="t-time"></span><button id="timer-stop">Stop</button>`;
+  pill.classList.toggle('focus', t.kind === 'focus');
+  pill.innerHTML = `${icon(t.kind === 'focus' ? 'focus' : 'time', 16, '#fff')}<span class="t-title" title="${esc(t.task_title || t.project_title || t.area_title)}">${t.kind === 'focus' ? 'Focus · ' : ''}${esc(t.task_title || t.project_title || t.area_title || 'Minuteur')}</span><span class="t-time"></span><button id="timer-stop">Stop</button>`;
   tickTimer();
 }
 function tickTimer() {
   const t = state.timer;
   if (!t) return;
   const el = $('#timer-pill .t-time');
-  if (el) el.textContent = clock((Date.now() - t._startMs) / 1000);
+  if (!el) return;
+  const elapsed = (Date.now() - t._startMs) / 1000;
+  // Session focus : compte à rebours ; sinon temps écoulé.
+  el.textContent = t.kind === 'focus' && t.planned_minutes ? clock(Math.max(0, t.planned_minutes * 60 - elapsed)) : clock(elapsed);
 }
 setInterval(tickTimer, 1000);
 $('#timer-pill').addEventListener('click', async (e) => {
   if (e.target.id === 'timer-stop') {
     const r = await POST('/api/timer/stop').catch(fail);
-    if (r) toast(`${duration(r.duration_seconds)} enregistrées sur ${r.task_title || r.project_title}`);
+    if (r) toast(`${duration(r.duration_seconds)} enregistrées sur ${r.task_title || r.project_title || r.area_title || 'ta session'}`);
     refresh();
   } else if (state.timer?.task_id) {
     openTask(state.timer.task_id);
@@ -298,13 +315,16 @@ function setHeader(title, subtitle = '', actions = '', iconName) {
 function renderMain() {
   const v = state.view;
   const qa = $('#quick-add');
-  qa.hidden = ['logbook', 'trash', 'time', 'summary', 'settings'].includes(v.type);
+  qa.hidden = ['logbook', 'trash', 'time', 'summary', 'settings', 'report', 'matrix', 'ai'].includes(v.type);
   document.title = `${titleOf(v)} · Ordo`;
   if (v.type === 'project') return renderProject();
   if (v.type === 'area') return renderArea();
   if (v.type === 'time') return renderTime();
   if (v.type === 'summary') return renderSummary();
   if (v.type === 'settings') return renderSettings();
+  if (v.type === 'report') return renderReport();
+  if (v.type === 'matrix') return renderMatrix();
+  if (v.type === 'ai') return renderAI();
   if (v.type === 'tag') {
     setHeader(`#${esc(v.name)}`, `${state.tasks.length} tâche${state.tasks.length > 1 ? 's' : ''}`, '', 'tag');
     return renderList(state.tasks);
@@ -325,8 +345,10 @@ function renderMain() {
   if (v.type === 'today') {
     const day = state.tasks.filter((t) => !t.evening);
     const evening = state.tasks.filter((t) => t.evening);
-    if (!state.tasks.length) return empty('☀️', "Rien de prévu aujourd'hui. Profite !");
-    $('#content').innerHTML = group(null, day) + (evening.length ? group(`${icon('moon', 16, 'var(--evening)')} Ce soir`, evening) : '');
+    const top = `${onboardingCard()}<div id="ai-brief">${state.briefHtml || ''}</div>`;
+    $('#content').innerHTML = top + (state.tasks.length ? group(null, day) + (evening.length ? group(`${icon('moon', 16, 'var(--evening)')} Ce soir`, evening) : '') : `<div class="empty"><span class="big">☀️</span>Rien de prévu aujourd'hui. Profite !</div>`);
+    bindOnboarding();
+    loadBriefing();
     return bindList();
   }
   if (v.type === 'upcoming') return renderUpcoming();
@@ -334,12 +356,17 @@ function renderMain() {
   if (v.type === 'someday') return renderGrouped(state.tasks);
   if (v.type === 'logbook') return renderLogbook();
   if (v.type === 'inbox' && !state.tasks.length) return empty('📥', 'Rien à classer. Bravo !');
+  if (v.type === 'inbox') {
+    renderList(state.tasks);
+    $('#content').insertAdjacentHTML('afterbegin', `<div class="ai-inline"><button class="btn ai-btn" data-act="optimize-inbox">${icon('sparkle', 14, 'currentColor')} Trier avec l’IA</button><span class="reasons">L’IA propose un projet, un meilleur titre ou une date pour chaque élément. Tu valides.</span></div>`);
+    return;
+  }
   return renderList(state.tasks);
 }
 
 function titleOf(v) {
-  if (v.type === 'project') return state.project?.title || 'Projet';
-  if (v.type === 'area') return state.areas.find((a) => a.id === v.id)?.title || 'Zone';
+  if (v.type === 'project') return state.project?.title || 'Mission';
+  if (v.type === 'area') return state.areas.find((a) => a.id === v.id)?.title || 'Projet';
   if (v.type === 'tag') return `#${v.name}`;
   return VIEWS[v.type]?.title || 'Ordo';
 }
@@ -433,9 +460,12 @@ function taskRow(t, opts = {}) {
     meta.push(`<span class="badge deadline ${cls}" title="Échéance ${esc(dayLabel(t.deadline, { long: true }))}">${icon('flag', 12, 'currentColor')} ${txt}</span>`);
   }
   if (t.completed_at && v === 'logbook' && t.project_title) { /* déjà affiché */ }
+  if (t.ai_origin) meta.unshift(`<span class="badge ai-badge" title="${esc(t.ai_reason || 'Proposée par l’IA')}">${icon('sparkle', 11, 'currentColor')} ${esc(AI_SOURCES[t.ai_origin] || 'IA')}</span>`);
+  else if (aiRecent(t)) meta.unshift(`<span class="badge ai-badge soft" title="${esc(t.ai_reason || 'Modifiée par l’IA')}">${icon('sparkle', 11, 'currentColor')} modifiée par l’IA</span>`);
   const checkCls = t.status === 'completed' ? 'done' : t.status === 'canceled' ? 'canceled' : '';
   const draggable = ['inbox', 'today', 'anytime', 'someday', 'project', 'area', 'tag'].includes(v) && t.status === 'open';
-  return `<div class="task ${t.status !== 'open' ? 'is-done' : ''} ${state.selectedId === t.id ? 'selected' : ''}" data-id="${t.id}" ${draggable ? 'draggable="true"' : ''}>
+  const aiCls = t.ai_origin ? 'ai' : aiRecent(t) ? 'ai-touched' : '';
+  return `<div class="task ${aiCls} ${t.status !== 'open' ? 'is-done' : ''} ${state.selectedId === t.id ? 'selected' : ''}" data-id="${t.id}" ${draggable ? 'draggable="true"' : ''}>
     <button class="check ${checkCls}" data-check aria-label="${t.status === 'open' ? 'Terminer' : 'Rouvrir'}"></button>
     <div class="task-body"><div class="t-title">${esc(t.title)}</div><div class="t-meta">${meta.join('')}</div></div>
     <div class="t-right">${t.status === 'open' && !t.trashed ? `<button class="icon-btn" data-timer title="${t.timer_running ? 'Arrêter le minuteur' : 'Démarrer le minuteur'}">${icon(t.timer_running ? 'stop' : 'play', 14, 'currentColor')}</button>` : ''}</div>
@@ -552,7 +582,7 @@ function renderProject() {
   const open = p.tasks.filter((t) => t.status === 'open');
   const done = p.tasks.filter((t) => t.status !== 'open');
   const sub = [];
-  if (p.area_title) sub.push(`<a href="#/area/${p.area_id}" style="color:inherit">${esc(p.area_title)}</a>`);
+  if (p.area_title) sub.push(`<a href="#/area/${p.area_id}" style="color:inherit">${areaDot(state.areas.find((a) => a.id === p.area_id))} ${esc(p.area_title)}</a>`);
   if (p.deadline) sub.push(`${icon('flag', 12, 'currentColor')} échéance ${esc(dayLabel(p.deadline, { long: true }))}`);
   if (p.start === 'someday') sub.push('Un jour');
   else if (p.start_date && p.start_date > todayIso()) sub.push(`commence ${esc(dayLabel(p.start_date))}`);
@@ -561,8 +591,9 @@ function renderProject() {
   const timerOn = state.timer && state.timer.project_id === p.id && !state.timer.task_id;
   setHeader(
     `${ring(p.progress, 22)}<span contenteditable="true" id="project-title" spellcheck="false">${esc(p.title)}</span>`,
-    `<div>${sub.map((x) => `<span class="sub-item">${x}</span>`).join(' · ')}</div><textarea id="project-notes" rows="1" placeholder="Notes du projet…">${esc(p.notes)}</textarea>`,
+    `<div>${sub.map((x) => `<span class="sub-item">${x}</span>`).join(' · ')}</div><textarea id="project-notes" rows="1" placeholder="Notes de la mission…">${esc(p.notes)}</textarea>`,
     `<button class="btn" data-act="project-timer">${icon(timerOn ? 'stop' : 'play', 13, 'currentColor')} ${timerOn ? 'Stop' : 'Minuteur'}</button>
+     <button class="btn ai-btn" data-act="optimize-project">${icon('sparkle', 13, 'currentColor')} Optimiser</button>
      <button class="btn" data-act="add-heading">+ Section</button>
      <button class="btn" data-act="project-menu">…</button>
      ${p.status === 'open' ? '<button class="btn primary" data-act="complete-project">Terminer</button>' : '<button class="btn" data-act="reopen-project">Rouvrir</button>'}`,
@@ -578,7 +609,7 @@ function renderProject() {
   if (done.length) {
     html += `<div class="group"><button class="ghost-btn" data-act="toggle-done">${state.showCompleted ? 'Masquer' : 'Afficher'} les ${done.length} élément${done.length > 1 ? 's' : ''} terminé${done.length > 1 ? 's' : ''}</button>${state.showCompleted ? `<div class="task-list">${done.map((t) => taskRow(t)).join('')}</div>` : ''}</div>`;
   }
-  if (!open.length && !p.headings.length && !done.length) html = `<div class="empty"><span class="big">🗂️</span>Projet vide : ajoute une première tâche ci-dessus.</div>`;
+  if (!open.length && !p.headings.length && !done.length) html = `<div class="empty"><span class="big">🗂️</span>Mission vide : ajoute une première tâche ci-dessus, ou dicte-les 🎙️.</div>`;
   $('#content').innerHTML = html;
   bindList();
 
@@ -610,20 +641,20 @@ function autoGrow(el) {
 // ---------- Vue zone ----------
 function renderArea() {
   const a = state.areas.find((x) => x.id === state.view.id);
-  if (!a) return empty('🤷', 'Zone introuvable.');
+  if (!a) return empty('🤷', 'Projet introuvable.');
   const projects = state.projects.filter((p) => p.area_id === a.id);
   setHeader(
-    `<span contenteditable="true" id="area-title" spellcheck="false">${esc(a.title)}</span>`,
-    `${projects.length} projet${projects.length > 1 ? 's' : ''} · ${state.tasks.length} tâche${state.tasks.length > 1 ? 's' : ''}`,
-    `<button class="btn" data-act="new-project-in-area">+ Projet</button><button class="btn danger" data-act="delete-area">Supprimer la zone</button>`,
-    'area',
+    `<label class="area-color" title="Couleur du projet" style="background:${esc(a.color || 'var(--accent)')}"><input type="color" id="area-color" value="${esc(a.color || '#356b5c')}"></label><span contenteditable="true" id="area-title" spellcheck="false">${esc(a.title)}</span>`,
+    `${projects.length} mission${projects.length > 1 ? 's' : ''} · ${state.tasks.length} tâche${state.tasks.length > 1 ? 's' : ''} directe${state.tasks.length > 1 ? 's' : ''}${a.time_spent_seconds ? ` · ${icon('time', 12, 'currentColor')} ${duration(a.time_spent_seconds)}` : ''}`,
+    `<button class="btn" data-act="new-project-in-area">+ Mission</button><button class="btn ai-btn" data-act="optimize-area">${icon('sparkle', 13, 'currentColor')} Optimiser</button><button class="btn danger" data-act="delete-area">Supprimer</button>`,
   );
   let html = '';
   if (projects.length) {
     html += `<div class="project-cards">${projects.map((p) => `<button class="project-card" data-project-card="${p.id}">${ring(p.progress, 22)}<div><div>${esc(p.title)}</div><div class="pc-meta">${p.open_tasks} à faire${p.deadline ? ` · échéance ${esc(dayLabel(p.deadline))}` : ''}${p.time_spent_seconds ? ` · ${duration(p.time_spent_seconds)}` : ''}</div></div></button>`).join('')}</div>`;
   }
   html += state.tasks.length ? group('Tâches', state.tasks) : '';
-  $('#content').innerHTML = html || '<div class="empty"><span class="big">🧭</span>Ajoute des projets ou des tâches à cette zone.</div>';
+  $('#content').innerHTML = html || '<div class="empty"><span class="big">🧭</span>Ajoute des missions ou des tâches à ce projet.</div>';
+  $('#area-color').onchange = (e) => PATCH(`/api/areas/${a.id}`, { color: e.target.value }).then(loadSidebar).then(renderArea, fail);
   bindList();
   for (const c of $$('[data-project-card]')) c.onclick = () => go({ type: 'project', id: c.dataset.projectCard });
   $('#area-title').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
@@ -642,20 +673,23 @@ async function renderTime() {
   $('#content').innerHTML = '<div class="empty">Chargement…</div>';
   const [r, entries] = await Promise.all([GET(`/api/time/report?from=${from}`), GET(`/api/time/entries?from=${from}`)]);
   const max = Math.max(1, ...r.projects.map((p) => p.seconds));
+  const maxA = Math.max(1, ...r.areas.map((a) => a.seconds));
   const dayMap = Object.fromEntries(r.days.map((d) => [d.day, d.seconds]));
   const showDays = Math.min(days, 31);
   const dayList = Array.from({ length: showDays }, (_, i) => addDays(todayIso(), -(showDays - 1 - i)));
   const maxDay = Math.max(1, ...dayList.map((d) => dayMap[d] || 0));
   const activeDays = r.days.filter((d) => d.seconds > 0).length;
 
-  const projectOptions = state.projects.map((p) => `<option value="${p.id}">${esc(p.title)}</option>`).join('');
+  const projectOptions = state.areas.map((a) => `<optgroup label="${esc(a.title)}"><option value="area:${a.id}">${esc(a.title)} (projet entier)</option>${state.projects.filter((p) => p.area_id === a.id).map((p) => `<option value="${p.id}">${esc(p.title)}</option>`).join('')}</optgroup>`).join('') + state.projects.filter((p) => !p.area_id).map((p) => `<option value="${p.id}">${esc(p.title)}</option>`).join('');
   let html = `<div class="stat-row">
       <div class="stat"><div class="v">${duration(r.total_seconds)}</div><div class="l">au total</div></div>
-      <div class="stat"><div class="v">${r.projects.filter((p) => p.project_id).length}</div><div class="l">projets suivis</div></div>
+      <div class="stat"><div class="v">${r.areas.filter((a) => a.area_id).length}</div><div class="l">projets suivis</div></div>
+      <div class="stat"><div class="v">${r.focus_sessions || 0}</div><div class="l">sessions focus (${duration(r.focus_seconds || 0)})</div></div>
       <div class="stat"><div class="v">${duration(activeDays ? r.total_seconds / activeDays : 0)}</div><div class="l">par jour travaillé</div></div>
       <div class="stat"><div class="v">${r.running ? clock(r.running.elapsed_seconds) : '—'}</div><div class="l">${r.running ? esc(r.running.task_title || r.running.project_title) : 'aucun minuteur en cours'}</div></div>
     </div>`;
-  html += `<div class="group"><div class="group-title">Par projet</div><div class="bars">${r.projects.length ? r.projects.map((p) => `<div class="bar-row"><span class="name">${p.project_id ? `<a href="#/project/${p.project_id}" style="color:inherit">${esc(p.project_title)}</a>` : esc(p.project_title)}</span><div class="bar-track"><div class="bar" style="width:${(p.seconds / max) * 100}%"></div></div><span class="val">${duration(p.seconds)} · ${Math.round(p.share * 100)} %</span></div>`).join('') : '<div class="empty" style="padding:20px">Aucun temps enregistré sur cette période. Lance un minuteur depuis une tâche ou un projet (▶).</div>'}</div></div>`;
+  html += `<div class="group"><div class="group-title">Par projet</div><div class="bars">${r.areas.length ? r.areas.map((a) => `<div class="bar-row"><span class="name">${a.area_id ? `<a href="#/area/${a.area_id}" style="color:inherit">${esc(a.area_title)}</a>` : esc(a.area_title)}</span><div class="bar-track"><div class="bar" style="width:${(a.seconds / maxA) * 100}%;background:${esc(a.color || 'var(--accent)')}"></div></div><span class="val">${duration(a.seconds)} · ${Math.round(a.share * 100)} %</span></div>`).join('') : '<div class="empty" style="padding:20px">Aucun temps enregistré sur cette période. Lance un minuteur ou une session focus depuis une tâche (▶).</div>'}</div></div>`;
+  if (r.projects.length) html += `<div class="group"><div class="group-title">Par mission</div><div class="bars">${r.projects.length ? r.projects.map((p) => `<div class="bar-row"><span class="name">${p.project_id ? `<a href="#/project/${p.project_id}" style="color:inherit">${esc(p.project_title)}</a>` : esc(p.project_title)}</span><div class="bar-track"><div class="bar" style="width:${(p.seconds / max) * 100}%"></div></div><span class="val">${duration(p.seconds)} · ${Math.round(p.share * 100)} %</span></div>`).join('') : ''}</div></div>`;
   if (days > 1) {
     html += `<div class="group"><div class="group-title">Par jour</div><div class="days-chart">${dayList.map((d) => `<div class="day-col" title="${esc(dayLabel(d, { long: true }))} : ${duration(dayMap[d] || 0)}"><div class="b" style="height:${((dayMap[d] || 0) / maxDay) * 90}%"></div><div class="d">${showDays <= 7 ? parseDay(d).toLocaleDateString('fr-FR', { weekday: 'short' }) : parseDay(d).getDate()}</div></div>`).join('')}</div></div>`;
   }
@@ -663,7 +697,7 @@ async function renderTime() {
     html += `<div class="group"><div class="group-title">Tâches les plus longues</div>${r.top_tasks.map((t) => `<div class="entry"><span class="what">${esc(t.task_title)} <span style="color:var(--muted)">${t.project_title ? `· ${esc(t.project_title)}` : ''}</span></span><span class="dur">${duration(t.seconds)}</span></div>`).join('')}</div>`;
   }
   html += `<div class="group"><div class="group-title">Ajouter du temps à la main</div>
-    <form class="inline-form" id="log-form"><select name="project_id" required><option value="">Projet…</option>${projectOptions}</select>
+    <form class="inline-form" id="log-form"><select name="project_id" required><option value="">Projet ou mission…</option>${projectOptions}</select>
     <input name="minutes" type="number" min="1" placeholder="minutes" required style="width:90px"><input name="date" type="date" value="${todayIso()}"><input name="note" placeholder="Note (facultatif)"><button class="btn primary">Ajouter</button></form></div>`;
   html += `<div class="group"><div class="group-title">Entrées <span class="sub">${entries.length}</span></div>${entries.slice(0, 200).map((e) => `<div class="entry"><span class="when">${new Date(e.started_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} ${new Date(e.started_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span><span class="what">${esc(e.task_title || e.project_title || 'Sans projet')} ${e.task_title && e.project_title ? `<span style="color:var(--muted)">· ${esc(e.project_title)}</span>` : ''}${e.note ? `<span style="color:var(--muted)"> — ${esc(e.note)}</span>` : ''}</span><span class="dur">${e.ended_at ? duration(e.duration_seconds) : 'en cours'}</span><button class="icon-btn" data-del-entry="${e.id}" title="Supprimer">${icon('x', 13, 'currentColor')}</button></div>`).join('') || '<div class="empty" style="padding:20px">Aucune entrée.</div>'}</div>`;
   $('#content').innerHTML = html;
@@ -671,7 +705,8 @@ async function renderTime() {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
     try {
-      await POST('/api/time', { ...f, minutes: Number(f.minutes) });
+      const target = f.project_id.startsWith('area:') ? { area_id: f.project_id.slice(5), project_id: undefined } : {};
+      await POST('/api/time', { ...f, ...target, minutes: Number(f.minutes) });
       toast('Temps ajouté');
       renderTime();
       loadSidebar();
@@ -682,19 +717,26 @@ async function renderTime() {
 
 // ---------- Vue résumé ----------
 function markdown(md) {
-  const lines = md.split('\n');
+  const lines = String(md || '').split('\n');
   let html = '';
   let list = null;
-  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/_\((.+?)\)_/g, '<em>($1)</em>');
+  let quote = [];
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|\s|\()_(.+?)_(?=$|[\s.,;:)])/g, '$1<em>$2</em>');
+  const flushQuote = () => { if (quote.length) { html += `<blockquote class="quote">${quote.map((q) => inline(q.trim())).join('<br>')}</blockquote>`; quote = []; } };
   const close = () => { if (list) { html += `</${list}>`; list = null; } };
-  for (const l of lines) {
+  for (const raw of lines) {
+    const l = raw.replace(/\s+$/, '');
     let m;
+    if ((m = l.match(/^>\s?(.*)/))) { close(); quote.push(m[1]); continue; }
+    flushQuote();
+    if (list && /^\s{2,}\S/.test(raw)) { html = html.replace(/<\/li>$/, `<div class="li-sub">${inline(l.trim())}</div></li>`); continue; }
     if ((m = l.match(/^(#{1,3}) (.*)/))) { close(); html += `<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`; }
     else if ((m = l.match(/^- (.*)/))) { if (list !== 'ul') { close(); html += '<ul>'; list = 'ul'; } html += `<li>${inline(m[1])}</li>`; }
     else if ((m = l.match(/^\d+\. (.*)/))) { if (list !== 'ol') { close(); html += '<ol>'; list = 'ol'; } html += `<li>${inline(m[1])}</li>`; }
     else if (l.trim()) { close(); html += `<p>${inline(l)}</p>`; }
     else close();
   }
+  flushQuote();
   close();
   return html;
 }
@@ -711,44 +753,13 @@ async function renderSummary() {
     : '<div class="empty" style="padding:20px">Rien à prioriser.</div>';
   html += '</div>';
   html += `<div class="summary">${markdown(s.text)}</div>`;
-  html += `<div class="card"><h3>Aller plus loin avec Claude</h3><p>Avec le connecteur MCP (voir Réglages), demande à Claude : « Fais-moi le point sur ma semaine », « Qu’est-ce que je devrais faire en premier ? », « Replanifie mes tâches en retard ». Il utilise ces mêmes données et peut modifier tes tâches.</p></div>`;
+  html += `<div class="card ai-card"><h3>${icon('sparkle', 14, 'currentColor')} Aller plus loin avec l’IA</h3><p>Ton assistant local (Qwen) prépare un briefing chaque matin dans « Aujourd'hui » et peut agir pour toi : bouton « Demander à l’IA » en bas de l’écran. Avec le connecteur MCP (Réglages), Claude peut aussi lire et modifier tes tâches. Tout ce que fait une IA est marqué de ce dégradé.</p></div>`;
   $('#content').innerHTML = html;
   for (const r of $$('[data-open]')) r.addEventListener('click', (e) => { if (!e.target.closest('[data-plan]')) openTask(r.dataset.open); });
   for (const b of $$('[data-plan]')) b.onclick = async () => { await PATCH(`/api/tasks/${b.dataset.plan}`, { when: 'today' }).catch(fail); toast("Ajoutée à Aujourd'hui"); loadSidebar(); renderSummary(); };
 }
 
-// ---------- Réglages ----------
-async function renderSettings() {
-  setHeader('Réglages & import', '', '', 'settings');
-  const info = await GET('/api/info');
-  const config = JSON.stringify({ mcpServers: { ordo: { command: info.node, args: ['--disable-warning=ExperimentalWarning', info.mcp] } } }, null, 2);
-  $('#content').innerHTML = `
-    <div class="card"><h3>Importer depuis Things 3</h3>
-      <p>Copie toutes tes tâches, projets, zones, sections, tags, checklists, échéances et rappels depuis la base locale de Things (sur ce Mac). Tu peux relancer l’import autant de fois que tu veux : rien n’est dupliqué, les éléments sont mis à jour.</p>
-      <p>Si macOS bloque l’accès, autorise « Terminal » dans Réglages Système → Confidentialité et sécurité → Accès complet au disque, puis relance l’app.</p>
-      <div class="inline-form" style="padding:6px 0"><input id="things-path" placeholder="Chemin de main.sqlite (laisser vide pour la détection automatique)" style="flex:1;min-width:240px"><button class="btn primary" id="import-things">Importer</button></div>
-      <div id="import-result" class="reasons"></div></div>
-    <div class="card"><h3>Connecteur MCP pour Claude</h3>
-      <p>Le plus simple : dans le Terminal, depuis le dossier d’Ordo, lance <code>npm run setup-mcp</code>. Ça l’ajoute à Claude Desktop et à Claude Code, puis redémarre Claude Desktop.</p>
-      <p>À la main, pour Claude Desktop (Réglages → Développeur → Modifier la configuration) :</p>
-      <pre class="code">${esc(config)}</pre>
-      <p>Pour Claude Code (ligne de commande) : <code>claude mcp add ordo -s user -- "${esc(info.node)}" --disable-warning=ExperimentalWarning "${esc(info.mcp)}"</code></p></div>
-    <div class="card"><h3>Rappels</h3><p>Les rappels s’affichent quand Ordo est ouvert dans le navigateur.</p><button class="btn" id="notif-btn">Activer les notifications</button></div>
-    <div class="card"><h3>Raccourcis clavier</h3><p><b>N</b> nouvelle tâche · <b>⌘K</b> ou <b>/</b> recherche · <b>Échap</b> fermer · tâche ouverte : <b>⌘↩</b> terminer.<br>Dans la saisie rapide : <b>#tag</b>, <b>!</b> / <b>!!</b> / <b>!!!</b> pour la priorité, <b>@demain</b>, <b>@lundi</b>, <b>@ce-soir</b>, <b>@un-jour</b>, <b>@2026-12-24</b>.</p></div>
-    <div class="card"><h3>Données</h3><p>Toutes tes données sont dans un seul fichier sur ce Mac : <code>${esc(info.db)}</code>. Sauvegarde-le pour faire une copie de sécurité.</p></div>`;
-  $('#import-things').onclick = async () => {
-    const out = $('#import-result');
-    out.textContent = 'Import en cours…';
-    try {
-      const r = await POST('/api/import/things', { path: $('#things-path').value.trim() || undefined });
-      out.textContent = `✅ ${r.tasks} tâches, ${r.projects} projets, ${r.areas} zones, ${r.headings} sections, ${r.tags} tags, ${r.checklist_items} éléments de checklist importés depuis ${r.file}`;
-      loadSidebar();
-    } catch (e) {
-      out.textContent = `❌ ${e.message}`;
-    }
-  };
-  $('#notif-btn').onclick = () => Notification?.requestPermission().then((p) => toast(p === 'granted' ? 'Notifications activées' : 'Notifications refusées'));
-}
+// ---------- Réglages : voir plus bas (renderSettings) ----------
 
 // ---------- Panneau de détail ----------
 async function openTask(id) {
@@ -793,6 +804,7 @@ function renderDetail(t) {
       <textarea class="d-title" id="d-title" rows="1">${esc(t.title)}</textarea>
       <button class="icon-btn" id="d-close" aria-label="Fermer">${icon('x', 16, 'currentColor')}</button>
     </div>
+    ${t.ai_origin || aiRecent(t) ? `<div class="ai-banner">${icon('sparkle', 14, 'currentColor')}<div><b>${t.ai_origin ? `Proposée par l’IA ${esc(AI_FROM[t.ai_origin] || '')}` : 'Modifiée par l’IA'}</b>${t.ai_reason ? `<div>${esc(t.ai_reason)}</div>` : ''}</div><button class="btn small" id="d-adopt" title="Retirer le marquage IA">C’est la mienne ✓</button></div>` : ''}
     <textarea class="d-notes" id="d-notes" placeholder="Notes">${esc(t.notes)}</textarea>
 
     <div class="d-field"><label>Quand</label><div class="d-row">
@@ -808,9 +820,9 @@ function renderDetail(t) {
     <div class="d-field"><label>Échéance</label><input type="date" id="d-deadline" value="${t.deadline || ''}"></div>
     <div class="d-field"><label>Rappel</label><input type="time" id="d-reminder" value="${t.reminder || ''}"></div>
     <div class="d-field"><label>Priorité</label><div class="seg" id="d-prio">${['Aucune', 'Basse', 'Moyenne', 'Haute'].map((l, i) => `<button data-p="${i}" class="${t.priority === i ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-    <div class="d-field"><label>Projet</label><select id="d-project">${projOpts.join('')}</select></div>
+    <div class="d-field"><label>Mission</label><select id="d-project">${projOpts.join('')}</select></div>
     ${t.project_id && proj?.headings?.length ? `<div class="d-field"><label>Section</label><select id="d-heading"><option value="">— Aucune —</option>${proj.headings.map((h) => `<option value="${h.id}" ${h.id === t.heading_id ? 'selected' : ''}>${esc(h.title)}</option>`).join('')}</select></div>` : ''}
-    ${!t.project_id ? `<div class="d-field"><label>Zone</label><select id="d-area"><option value="">— Aucune —</option>${state.areas.map((a) => `<option value="${a.id}" ${a.id === t.area_id ? 'selected' : ''}>${esc(a.title)}</option>`).join('')}</select></div>` : ''}
+    ${!t.project_id ? `<div class="d-field"><label>Projet</label><select id="d-area"><option value="">— Aucune —</option>${state.areas.map((a) => `<option value="${a.id}" ${a.id === t.area_id ? 'selected' : ''}>${esc(a.title)}</option>`).join('')}</select></div>` : ''}
     <div class="d-field"><label>Tags</label><input id="d-tags" list="tag-list" value="${esc(t.tags.join(', '))}" placeholder="séparés par des virgules"><datalist id="tag-list">${state.tags.map((x) => `<option value="${esc(x.title)}">`).join('')}</datalist></div>
     <div class="d-field"><label>Répétition</label><div class="d-row">
       <select id="d-repeat-unit"><option value="">Aucune</option>${[['day', 'jour(s)'], ['week', 'semaine(s)'], ['month', 'mois'], ['year', 'an(s)']].map(([u, l]) => `<option value="${u}" ${rep.unit === u ? 'selected' : ''}>tous les … ${l}</option>`).join('')}</select>
@@ -823,6 +835,7 @@ function renderDetail(t) {
     <div class="d-section-title">Temps passé</div>
     <div class="d-time"><span class="spent">${duration(t.time_spent_seconds)}</span>
       <button class="btn small" id="d-timer">${icon(t.timer_running ? 'stop' : 'play', 12, 'currentColor')} ${t.timer_running ? 'Arrêter' : 'Démarrer'}</button>
+      ${t.timer_running ? '' : `<button class="btn small" id="d-focus">${icon('focus', 12, 'currentColor')} Focus ${state.settings?.focus_minutes || 25} min</button>`}
       <input type="number" min="1" id="d-log-min" placeholder="min"><button class="btn small" id="d-log">+ Ajouter</button></div>
 
     <div class="d-actions">
@@ -891,6 +904,16 @@ function renderDetail(t) {
     await refresh();
     openTask(t.id);
   };
+  $('#d-focus')?.addEventListener('click', async () => {
+    await POST('/api/focus/start', { task_id: t.id }).catch(fail);
+    toast(`Session focus lancée : ${state.settings?.focus_minutes || 25} min. Une notification te dira quand faire une pause.`);
+    await refresh();
+    openTask(t.id);
+  });
+  $('#d-adopt')?.addEventListener('click', async () => {
+    const nt = await POST(`/api/tasks/${t.id}/adopt`).catch(fail);
+    if (nt) { renderDetail(nt); refresh(); }
+  });
   $('#d-log').onclick = async () => {
     const m = Number($('#d-log-min').value);
     if (!m) return;
@@ -995,7 +1018,7 @@ document.addEventListener('click', async (e) => {
       case 'complete-project':
         if (!p.open_tasks || (await confirmBox(`Terminer « ${p.title} » ? Les ${p.open_tasks} tâche(s) restante(s) seront marquées comme terminées.`))) {
           await POST(`/api/projects/${p.id}/complete`);
-          toast('Projet terminé 🎉');
+          toast('Mission terminée 🎉');
           refresh();
         }
         break;
@@ -1016,8 +1039,14 @@ document.addEventListener('click', async (e) => {
       case 'new-project-in-area':
         return newProject(state.view.id);
       case 'delete-area':
-        if (await confirmBox('Supprimer cette zone ? Ses projets et tâches sont conservés, sans zone.')) { await DEL(`/api/areas/${state.view.id}`); go({ type: 'today' }); }
+        if (await confirmBox('Supprimer ce projet ? Ses missions et tâches sont conservées, sans projet.')) { await DEL(`/api/areas/${state.view.id}`); go({ type: 'today' }); }
         break;
+      case 'optimize-inbox':
+        return openOptimizer({ scope: 'inbox' }, 'À classer');
+      case 'optimize-area':
+        return openOptimizer({ area: state.view.id }, titleOf(state.view));
+      case 'optimize-project':
+        return openOptimizer({ project: state.view.id }, titleOf(state.view));
       case 'copy-summary':
         await navigator.clipboard.writeText(state.summaryText || '');
         toast('Résumé copié');
@@ -1027,13 +1056,13 @@ document.addEventListener('click', async (e) => {
 });
 
 async function projectMenu(p) {
-  const areaOpts = `<option value="">— Aucune zone —</option>${state.areas.map((a) => `<option value="${a.id}" ${a.id === p.area_id ? 'selected' : ''}>${esc(a.title)}</option>`).join('')}`;
-  const res = await modal(`<h3>Projet</h3>
-    <label class="reasons">Zone</label><select name="area_id">${areaOpts}</select>
+  const areaOpts = `<option value="">— Aucun projet —</option>${state.areas.map((a) => `<option value="${a.id}" ${a.id === p.area_id ? 'selected' : ''}>${esc(a.title)}</option>`).join('')}`;
+  const res = await modal(`<h3>Mission</h3>
+    <label class="reasons">Projet</label><select name="area_id">${areaOpts}</select>
     <label class="reasons">Quand</label><select name="when"><option value="anytime" ${p.start === 'anytime' && !p.start_date ? 'selected' : ''}>À tout moment</option><option value="someday" ${p.start === 'someday' ? 'selected' : ''}>Un jour</option><option value="date" ${p.start_date ? 'selected' : ''}>À partir d’une date</option></select>
     <input type="date" name="start_date" value="${p.start_date || ''}">
     <label class="reasons">Échéance</label><input type="date" name="deadline" value="${p.deadline || ''}">
-    <div class="modal-actions" style="justify-content:space-between"><span><button type="button" class="btn danger" data-modal="trash">Corbeille</button> <button type="button" class="btn" data-modal="cancel-project">Annuler le projet</button></span><span><button type="button" class="btn" data-modal="close">Fermer</button><button class="btn primary">Enregistrer</button></span></div>`);
+    <div class="modal-actions" style="justify-content:space-between"><span><button type="button" class="btn danger" data-modal="trash">Corbeille</button> <button type="button" class="btn" data-modal="cancel-project">Annuler la mission</button></span><span><button type="button" class="btn" data-modal="close">Fermer</button><button class="btn primary">Enregistrer</button></span></div>`);
   if (!res) return;
   if (res.action === 'trash') { await POST(`/api/projects/${p.id}/trash`); go({ type: 'today' }); return; }
   if (res.action === 'cancel-project') { await POST(`/api/projects/${p.id}/cancel`); refresh(); return; }
@@ -1067,8 +1096,8 @@ async function confirmBox(text) {
 }
 
 async function newProject(areaId) {
-  const r = await modal(`<h3>Nouveau projet</h3><input name="title" placeholder="Nom du projet" required>
-    <select name="area_id"><option value="">— Aucune zone —</option>${state.areas.map((a) => `<option value="${a.id}" ${a.id === areaId ? 'selected' : ''}>${esc(a.title)}</option>`).join('')}</select>
+  const r = await modal(`<h3>Nouvelle mission</h3><input name="title" placeholder="Nom de la mission (ex. Lancement du site)" required>
+    <select name="area_id"><option value="">— Sans projet —</option>${state.areas.map((a) => `<option value="${a.id}" ${a.id === areaId ? 'selected' : ''}>${esc(a.title)}</option>`).join('')}</select>
     <div class="modal-actions"><button type="button" class="btn" data-modal="close">Annuler</button><button class="btn primary">Créer</button></div>`);
   if (!r?.data?.title) return;
   try {
@@ -1078,7 +1107,7 @@ async function newProject(areaId) {
 }
 $('#new-project').onclick = () => newProject();
 $('#new-area').onclick = async () => {
-  const title = await prompt('Nouvelle zone (ex. Travail, Maison, Santé)');
+  const title = await prompt('Nouveau projet (un client, un bien, une activité, l’administratif…)');
   if (!title) return;
   try {
     const a = await POST('/api/areas', { title });
@@ -1119,8 +1148,8 @@ async function renderPalette(q) {
   if (nq) {
     try {
       const r = await GET(`/api/search?q=${encodeURIComponent(q)}`);
-      add('Projets', r.projects.map((p) => ({ icon: ring(p.progress), label: p.title, sub: p.area_title || '', run: () => go({ type: 'project', id: p.id }) })));
-      add('Zones', r.areas.map((a) => ({ icon: icon('area'), label: a.title, run: () => go({ type: 'area', id: a.id }) })));
+      add('Projets', r.areas.map((a) => ({ icon: areaDot(a), label: a.title, run: () => go({ type: 'area', id: a.id }) })));
+      add('Missions', r.projects.map((p) => ({ icon: ring(p.progress), label: p.title, sub: p.area_title || '', run: () => go({ type: 'project', id: p.id }) })));
       add('Tags', r.tags.map((t) => ({ icon: icon('tag'), label: t.title, run: () => go({ type: 'tag', name: t.title }) })));
       add('Tâches', r.tasks.map((t) => ({ icon: `<span class="check ${t.status === 'completed' ? 'done' : ''}" style="width:14px;height:14px"></span>`, label: t.title, sub: t.project_title || t.area_title || (t.start === 'inbox' ? 'À classer' : ''), cls: t.status !== 'open' ? 'is-done' : '', run: () => revealTask(t) })));
       if (!r.tasks.length && !r.projects.length) add('Créer', [{ icon: icon('plus', 16, 'var(--accent)'), label: `Nouvelle tâche « ${q} » dans À classer`, run: () => POST('/api/tasks', parseQuick(q)).then(() => { toast('Ajoutée à À classer'); refresh(); }) }]);
@@ -1168,43 +1197,710 @@ $('#menu-btn').innerHTML = icon('menu', 18, 'currentColor');
 $('#menu-btn').onclick = () => document.body.classList.toggle('nav-open');
 
 // ---------- Clavier ----------
+// Raccourcis repris de Things quand le navigateur les laisse passer (⌘K terminer, ⌘T aujourd'hui, ⌘E ce soir,
+// ⌘R à tout moment, ⌘O un jour, ⌘1…⌘6 pour les listes) + équivalents à une touche, toujours disponibles.
+const LIST_KEYS = ['inbox', 'today', 'upcoming', 'anytime', 'someday', 'logbook'];
+async function moveSelected(when, label) {
+  const id = state.selectedId;
+  if (!id) return;
+  await PATCH(`/api/tasks/${id}`, { when }).catch(fail);
+  toast(label);
+  refresh();
+}
 document.addEventListener('keydown', (e) => {
   const typing = e.target.closest('input, textarea, select, [contenteditable]');
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
+  const mod = e.metaKey || e.ctrlKey;
+  const k = e.key.toLowerCase();
+  if (!$('#modal').hidden) return;
+  if (mod && k === 'k') { e.preventDefault(); if (state.selectedId && !typing) toggleTask(state.selectedId).then(closeDetail); else openPalette(); return; }
+  if (mod && k === 'f') { e.preventDefault(); openPalette(); return; }
   if (e.key === 'Escape') {
     if (!$('#palette').hidden) return closePalette();
     if (!$('#detail').hidden) return closeDetail();
     document.body.classList.remove('nav-open');
   }
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && state.selectedId) { e.preventDefault(); toggleTask(state.selectedId).then(closeDetail); return; }
-  if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === 'n' && !$('#quick-add').hidden) { e.preventDefault(); $('#quick-add-input').focus(); }
+  if (mod && e.key === 'Enter' && state.selectedId) { e.preventDefault(); toggleTask(state.selectedId).then(closeDetail); return; }
+  if ((mod || e.altKey) && /^[1-6]$/.test(e.key)) { e.preventDefault(); go({ type: LIST_KEYS[Number(e.key) - 1] }); return; }
+  if (mod && e.shiftKey && k === 'd') { e.preventDefault(); openDictation(); return; }
+  if (mod && e.shiftKey && k === 'i') { e.preventDefault(); openCommand(); return; }
+  if (state.selectedId && !typing && mod && ['t', 'e', 'r', 'o'].includes(k)) {
+    e.preventDefault();
+    return moveSelected({ t: 'today', e: 'evening', r: 'anytime', o: 'someday' }[k], { t: "→ Aujourd'hui", e: '→ Ce soir', r: '→ À tout moment', o: '→ Un jour' }[k]);
+  }
+  if (typing || mod || e.altKey) return;
+  if (state.selectedId && ['t', 'e', 'r', 'o'].includes(k)) return moveSelected({ t: 'today', e: 'evening', r: 'anytime', o: 'someday' }[k], { t: "→ Aujourd'hui", e: '→ Ce soir', r: '→ À tout moment', o: '→ Un jour' }[k]);
+  if (state.selectedId && k === 'f') { e.preventDefault(); return POST('/api/focus/start', { task_id: state.selectedId }).then(refresh, fail); }
+  if ((k === 'n' || e.key === ' ') && !$('#quick-add').hidden) { e.preventDefault(); $('#quick-add-input').focus(); }
+  if (k === 'd') { e.preventDefault(); openDictation(); }
+  if (k === 'i') { e.preventDefault(); openCommand(); }
   if (e.key === '/') { e.preventDefault(); openPalette(); }
 });
 
-// ---------- Rappels ----------
-function notifiedKey(t) { return `ordo-reminded-${t.id}-${todayIso()}`; }
-async function checkReminders() {
+// ---------- Notifications (envoyées par le serveur : rappels, priorités, pauses, focus, bilan) ----------
+let lastNotif = null;
+async function checkNotifications() {
   try {
-    const list = await GET('/api/reminders');
-    const now = new Date();
-    const hm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-    for (const t of list) {
-      if (t.reminder > hm) continue;
-      let seen = false;
-      try { seen = !!localStorage.getItem(notifiedKey(t)); } catch {}
-      if (seen) continue;
-      try { localStorage.setItem(notifiedKey(t), '1'); } catch {}
-      toast(`🔔 ${t.title}`, { label: 'Ouvrir', run: () => revealTask(t) });
-      if (window.Notification?.permission === 'granted') new Notification('Ordo — rappel', { body: t.title });
+    const list = await GET(`/api/notifications?since=${lastNotif ?? 0}&limit=20`);
+    if (lastNotif === null) { lastNotif = list[0]?.id || 0; return; } // au démarrage : pas de rafale d'anciennes notifications
+    for (const n of list.reverse()) {
+      lastNotif = Math.max(lastNotif, n.id);
+      const action = n.task_id ? { label: 'Ouvrir', run: () => GET(`/api/tasks/${n.task_id}`).then(revealTask, fail) } : n.kind === 'report' ? { label: 'Voir', run: () => go({ type: 'report' }) } : null;
+      toast(`${n.title}${n.body ? ` — ${n.body}` : ''}`, action);
+      if (['focus', 'reminder'].includes(n.kind)) refresh();
     }
   } catch {}
 }
-setInterval(checkReminders, 30000);
+setInterval(checkNotifications, 20000);
 
 // Rafraîchit quand on revient sur l'onglet (ex. après des changements faits par Claude via MCP).
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 setInterval(() => { if (!document.hidden && !document.activeElement?.closest('input, textarea, [contenteditable]')) loadSidebar().catch(() => {}); }, 60000);
 
+GET('/api/settings').then((st) => { state.settings = st; }).catch(() => {});
 route();
-checkReminders();
+checkNotifications();
+
+// =====================================================================
+// v2 : IA locale, dictée, rapport, matrice, réglages
+// =====================================================================
+
+const AI_SOURCES = { dictee: 'dictée', commande: 'IA', pilote: 'pilote IA', agent: 'agent IA', suggestion: 'IA', claude: 'Claude', briefing: 'briefing IA' };
+const AI_FROM = { dictee: 'depuis une dictée', commande: 'sur ta demande', pilote: 'par le pilote automatique', agent: 'par l’agent d’optimisation', suggestion: 'par une suggestion du briefing', claude: 'par Claude', briefing: 'par le briefing' };
+// Exemples construits avec les vrais projets de l'utilisateur (aucun nom codé en dur).
+const exampleArea = (i) => state.areas?.[i]?.title || state.areas?.[0]?.title || ['Travail', 'Maison'][i] || 'Travail';
+const aiRecent = (t) => !!t.ai_touched_at && Date.now() - Date.parse(t.ai_touched_at) < 48 * 3600 * 1000;
+function areaDot(a) {
+  return `<span class="area-dot" style="background:${esc(a?.color || 'var(--faint)')}"></span>`;
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Suit un travail d'IA côté serveur jusqu'à la fin, en signalant la progression.
+async function followJob(job, onProgress) {
+  let j = job;
+  while (j.status === 'running') {
+    onProgress?.(j);
+    await sleep(900);
+    j = await GET(`/api/ai/jobs/${j.id}`);
+  }
+  if (j.status === 'error') throw new Error(j.error);
+  return j.result;
+}
+function aiProgressText(j) {
+  if (!j) return 'L’IA réfléchit…';
+  if (j.phase === 'en attente') return 'L’IA termine une autre demande…';
+  if (!j.tokens) return 'L’IA lit tes tâches…';
+  return `L’IA écrit… ${j.tokens} mots`;
+}
+
+// ---------- Briefing IA (en haut d'Aujourd'hui) ----------
+let briefTimer = null;
+async function loadBriefing() {
+  clearTimeout(briefTimer);
+  try {
+    const d = await GET('/api/ai/today');
+    state.aiToday = d;
+    const evening = new Date().getHours() >= 17;
+    const report = evening && d.evening ? d.evening : d.morning;
+    const wasRunning = state.briefRunning;
+    state.briefRunning = report?.status === 'running';
+    state.briefHtml = briefCard(report, d, evening);
+    // Le pilote vient de ranger la journée : on recharge la liste pour montrer les tâches déplacées.
+    if (wasRunning && !state.briefRunning && (report?.applied || []).length) return refresh();
+    const box = $('#ai-brief');
+    if (box && state.view.type === 'today') {
+      box.innerHTML = state.briefHtml;
+      bindBrief(report);
+    }
+    if (report?.status === 'running' && state.view.type === 'today') briefTimer = setTimeout(loadBriefing, 2500);
+  } catch {}
+}
+
+function briefCard(r, d, evening) {
+  const collapsed = (() => { try { return localStorage.getItem(`ordo-brief-closed-${todayIso()}-${r?.id}`) === '1'; } catch { return false; } })();
+  const quote = d.quote;
+  const quoteHtml = quote ? `<blockquote class="quote">« ${esc(quote.text)} »<br><span>— ${esc(quote.author)}${quote.source ? `, <em>${esc(quote.source)}</em>` : ''}</span></blockquote>` : '';
+  const eveningBtn = `<button class="btn small ai-btn" data-brief="evening">${icon('moon', 12, 'currentColor')} ${d.evening ? 'Refaire le bilan du soir' : 'Bilan du soir + demain'}</button>`;
+  if (!r) {
+    return `<div class="ai-card brief"><div class="brief-head">${icon('sparkle', 16, 'currentColor')}<b>Ton briefing</b><span class="reasons">L’IA prépare un briefing chaque matin à partir de ${esc(state.settings?.ai_morning_time || '08:00')}.</span><span class="spacer"></span><button class="btn small ai-btn" data-brief="morning">Préparer maintenant</button>${eveningBtn}</div>${quoteHtml}</div>`;
+  }
+  if (r.status === 'running') {
+    return `<div class="ai-card brief running"><div class="brief-head">${icon('sparkle', 16, 'currentColor')}<b>${r.kind === 'evening' ? 'Bilan du soir' : 'Briefing du matin'}</b><span class="reasons shimmer">${esc(r.progress ? aiProgressText(r.progress) : 'L’IA prépare ta journée en arrière-plan… tu peux continuer à travailler.')}</span></div>${quoteHtml}</div>`;
+  }
+  const applied = r.applied || [];
+  const sugg = (r.suggestions || []).map((s, i) => ({ ...s, i })).filter((s) => !s.applied);
+  return `<div class="ai-card brief ${collapsed ? 'collapsed' : ''}">
+    <div class="brief-head">${icon('sparkle', 16, 'currentColor')}<b>${r.kind === 'evening' ? 'Bilan du soir' : 'Briefing du matin'}</b>
+      <span class="reasons">${r.status === 'fallback' ? 'calculé par Ordo (IA indisponible)' : `par ${esc(r.model || 'l’IA')}${r.data?.meta?.duration_ms ? ` · ${Math.round(r.data.meta.duration_ms / 1000)} s` : ''}`}</span>
+      <span class="spacer"></span>
+      <button class="icon-btn" data-brief="refresh" title="Régénérer">${icon('repeat', 14, 'currentColor')}</button>
+      <button class="icon-btn" data-brief="toggle" title="Replier">${collapsed ? '▾' : '▴'}</button>
+    </div>
+    <div class="brief-body">
+      <div class="summary ai-text-block">${markdown(r.content || '')}</div>
+      ${applied.length ? `<div class="brief-applied"><div class="reasons">${icon('bolt', 12, 'currentColor')} Le pilote IA a rangé ta journée :</div><ul>${applied.map((a) => `<li>${esc(a.label)} <span class="reasons">· ${esc(a.title)}</span></li>`).join('')}</ul><button class="btn small" data-brief="undo">${icon('undo', 12, 'currentColor')} Tout annuler</button></div>` : ''}
+      ${sugg.length ? `<div class="brief-sugg"><div class="reasons">Suggestions (un clic pour appliquer) :</div>${sugg.map((s) => `<button class="chip ai-chip" data-sugg="${s.i}" title="${esc(s.reason)}">${icon('sparkle', 11, 'currentColor')} ${esc(s.label)} · ${esc(s.title)}</button>`).join('')}</div>` : ''}
+      <div class="brief-actions">${eveningBtn}</div>
+    </div>
+  </div>`;
+}
+
+function bindBrief(r) {
+  for (const b of $$('[data-brief]')) {
+    b.onclick = async () => {
+      const a = b.dataset.brief;
+      try {
+        if (a === 'toggle') {
+          try { localStorage.setItem(`ordo-brief-closed-${todayIso()}-${r?.id}`, b.textContent === '▴' ? '1' : '0'); } catch {}
+          return loadBriefing();
+        }
+        if (a === 'undo') {
+          const res = await POST('/api/ai/undo', { batch: r.batch });
+          toast(`${res.undone} changement(s) annulé(s)`);
+          await POST(`/api/ai/report`, { kind: r.kind, force: false }).catch(() => {});
+          return refresh();
+        }
+        const kind = a === 'refresh' ? r?.kind || 'morning' : a;
+        await POST('/api/ai/report', { kind, force: true });
+        toast(kind === 'evening' ? 'Bilan du soir en préparation…' : 'Briefing en préparation…');
+        loadBriefing();
+      } catch (e) { fail(e); }
+    };
+  }
+  for (const b of $$('[data-sugg]')) {
+    b.onclick = async () => {
+      try {
+        await POST(`/api/ai/reports/${r.id}/apply`, { index: Number(b.dataset.sugg) });
+        toast('Appliqué ✦');
+        refresh();
+      } catch (e) { fail(e); }
+    };
+  }
+}
+
+// ---------- Accueil : créer ses projets en un clic ----------
+function onboardingCard() {
+  if (state.areas.length || state.projects.length) return '';
+  let dismissed = false;
+  try { dismissed = localStorage.getItem('ordo-onboarding-done') === '1'; } catch {}
+  if (dismissed) return '';
+  const ideas = (state.settings?.starter_projects?.length ? state.settings.starter_projects : ['Travail', 'Maison', 'Administratif', 'Perso']).slice(0, 8);
+  return `<div class="card onboarding"><h3>Bienvenue dans Ordo 👋</h3>
+    <p>Range ton travail en <b>projets</b> (un client, un bien, un domaine) qui contiennent des <b>missions</b>, elles-mêmes faites de tâches. Clique pour créer tes projets :</p>
+    <div class="chips">${ideas.map((t) => `<button class="chip" data-seed="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>
+    <p>Ou récupère tout depuis Things : <a href="#/settings">Réglages → Importer</a>. Ensuite, dicte tes tâches avec 🎙️ en bas de l’écran.</p>
+    <button class="ghost-btn" data-seed-close>Plus tard</button></div>`;
+}
+function bindOnboarding() {
+  for (const b of $$('[data-seed]')) {
+    b.onclick = async () => {
+      await POST('/api/areas', { title: b.dataset.seed }).catch(fail);
+      b.disabled = true;
+      b.textContent = `✓ ${b.dataset.seed}`;
+      loadSidebar();
+    };
+  }
+  const c = $('[data-seed-close]');
+  if (c) c.onclick = () => { try { localStorage.setItem('ordo-onboarding-done', '1'); } catch {} refresh(); };
+}
+
+// ---------- Barre d'outils du bas (comme Things : +, et nos outils) ----------
+$('#bottom-bar').innerHTML = `
+  <button class="bb-btn" id="bb-new" title="Nouvelle tâche (N)">${icon('plus', 18, 'currentColor')}</button>
+  <button class="bb-btn" id="bb-mic" title="Dicter des tâches (D)">${icon('mic', 18, 'currentColor')}</button>
+  <button class="bb-btn ai-btn" id="bb-ai" title="Demander à l’IA (I)">${icon('sparkle', 16, 'currentColor')}<span>Demander à l’IA</span></button>
+  <button class="bb-btn" id="bb-focus" title="Session focus">${icon('focus', 18, 'currentColor')}</button>`;
+$('#bb-new').onclick = () => {
+  if ($('#quick-add').hidden) go({ type: 'inbox' });
+  setTimeout(() => $('#quick-add-input').focus(), 50);
+};
+$('#bb-mic').onclick = () => openDictation();
+$('#bb-ai').onclick = () => openCommand();
+$('#bb-focus').onclick = async () => {
+  if (state.timer) return toast('Un minuteur tourne déjà');
+  const id = state.selectedId;
+  const v = state.view;
+  const body = id ? { task_id: id } : v.type === 'project' ? { project_id: v.id } : v.type === 'area' ? { area_id: v.id } : {};
+  await POST('/api/focus/start', body).catch(fail);
+  toast(`Focus ${state.settings?.focus_minutes || 25} min : coupe les distractions. Je te préviens pour la pause.`);
+  refresh();
+};
+
+// ---------- Grand panneau (dictée, commande, agent) ----------
+function sheet(html, { wide = false, onClose } = {}) {
+  const m = $('#modal');
+  m.hidden = false;
+  m.innerHTML = `<div class="modal-box sheet ${wide ? 'wide' : ''}">${html}</div>`;
+  const close = () => { m.hidden = true; m.innerHTML = ''; onClose?.(); };
+  m.onclick = (e) => { if (e.target === m) close(); };
+  m.onkeydown = (e) => { if (e.key === 'Escape') close(); };
+  return { box: $('.modal-box', m), close };
+}
+
+// ---------- Dictée ----------
+// Enregistre en WAV 16 kHz mono (format attendu par Whisper), sans dépendance.
+async function recordWav() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  let level = 0;
+  proc.onaudioprocess = (e) => {
+    const d = e.inputBuffer.getChannelData(0);
+    chunks.push(new Float32Array(d));
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 16) sum += d[i] * d[i];
+    level = Math.sqrt(sum / (d.length / 16));
+  };
+  src.connect(proc);
+  proc.connect(ctx.destination);
+  return {
+    level: () => level,
+    async stop() {
+      proc.disconnect();
+      src.disconnect();
+      stream.getTracks().forEach((t) => t.stop());
+      const rate = ctx.sampleRate;
+      await ctx.close();
+      const len = chunks.reduce((n, c) => n + c.length, 0);
+      const all = new Float32Array(len);
+      let o = 0;
+      for (const c of chunks) { all.set(c, o); o += c.length; }
+      // Rééchantillonnage simple vers 16 kHz.
+      const ratio = rate / 16000;
+      const out = new Int16Array(Math.floor(len / ratio));
+      for (let i = 0; i < out.length; i++) {
+        const start = Math.floor(i * ratio);
+        const end = Math.min(len, Math.floor((i + 1) * ratio));
+        let acc = 0;
+        for (let j = start; j < end; j++) acc += all[j];
+        const v = Math.max(-1, Math.min(1, acc / Math.max(1, end - start)));
+        out[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+      }
+      const buf = new ArrayBuffer(44 + out.length * 2);
+      const dv = new DataView(buf);
+      const w = (off, str) => [...str].forEach((ch, i) => dv.setUint8(off + i, ch.charCodeAt(0)));
+      w(0, 'RIFF'); dv.setUint32(4, 36 + out.length * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+      dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, 16000, true);
+      dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, 'data'); dv.setUint32(40, out.length * 2, true);
+      new Int16Array(buf, 44).set(out);
+      return { blob: new Blob([buf], { type: 'audio/wav' }), seconds: out.length / 16000 };
+    },
+  };
+}
+
+function dictationContext() {
+  const v = state.view;
+  if (v.type === 'area') return { default_area: state.areas.find((a) => a.id === v.id)?.title };
+  if (v.type === 'project') return { default_project: v.id, default_area: state.project?.area_title };
+  return {};
+}
+
+async function openDictation(initialText = '') {
+  const ctx = dictationContext();
+  const { box, close } = sheet(`
+    <div class="sheet-head">${icon('mic', 18, 'var(--accent)')}<h3>Dicter des tâches</h3><span class="spacer"></span><button class="icon-btn" data-x>${icon('x', 16, 'currentColor')}</button></div>
+    <p class="reasons">Parle naturellement : « Dans ${esc(exampleArea(0))} je dois faire une publication LinkedIn et voir avec Alex les cartes de visite… ». L’IA découpe en tâches et les range dans le bon projet.${ctx.default_area ? ` Par défaut : <b>${esc(ctx.default_area)}</b>.` : ''}</p>
+    <div class="mic-zone"><button class="mic-btn" id="mic-btn" title="Enregistrer">${icon('mic', 28, '#fff')}</button><div class="mic-level"><span id="mic-bar"></span></div><span id="mic-status" class="reasons">Clique pour parler</span></div>
+    <textarea id="dict-text" rows="3" placeholder="… ou tape / colle ton texte ici">${esc(initialText)}</textarea>
+    <div class="row-end"><button class="btn ai-btn" id="dict-parse">${icon('sparkle', 13, 'currentColor')} Transformer en tâches</button></div>
+    <div id="dict-result"></div>`, { wide: true, onClose: () => rec && rec.stop().catch(() => {}) });
+  $('[data-x]', box).onclick = close;
+  let rec = null;
+  let meter = null;
+  const status = $('#mic-status', box);
+  const micBtn = $('#mic-btn', box);
+  const whisper = (await GET('/api/ai/status').catch(() => ({})))?.whisper;
+  micBtn.onclick = async () => {
+    try {
+      if (!rec) {
+        if (!whisper?.available && !(window.SpeechRecognition || window.webkitSpeechRecognition)) return toast('Transcription indisponible : tape le texte, l’IA s’occupe du reste.');
+        if (!whisper?.available) return browserDictation(box, status, micBtn);
+        rec = await recordWav();
+        micBtn.classList.add('on');
+        status.textContent = 'J’écoute… clique pour terminer';
+        meter = setInterval(() => { const bar = $('#mic-bar', box); if (bar) bar.style.width = `${Math.min(100, rec.level() * 400)}%`; }, 80);
+      } else {
+        clearInterval(meter);
+        micBtn.classList.remove('on');
+        status.textContent = 'Transcription…';
+        const { blob, seconds } = await rec.stop();
+        rec = null;
+        if (seconds < 0.6) { status.textContent = 'Trop court, réessaie'; return; }
+        const res = await fetch('/api/voice/transcribe?lang=fr', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: blob });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        const ta = $('#dict-text', box);
+        ta.value = `${ta.value ? `${ta.value} ` : ''}${data.text}`.trim();
+        status.textContent = `Transcrit en ${(data.duration_ms / 1000).toFixed(1)} s`;
+        if (data.text) parse();
+      }
+    } catch (e) {
+      clearInterval(meter);
+      micBtn.classList.remove('on');
+      rec = null;
+      status.textContent = e.name === 'NotAllowedError' ? 'Micro refusé : autorise-le pour localhost dans le navigateur' : e.message;
+    }
+  };
+  const parse = async () => {
+    const text = $('#dict-text', box).value.trim();
+    if (!text) return;
+    const out = $('#dict-result', box);
+    try {
+      const r = await POST('/api/voice/parse', { text, ...ctx });
+      let tasks = r.quick;
+      let mode = 'quick';
+      renderDictTasks(out, tasks, mode, close);
+      // L'IA affine en arrière-plan ; on remplace le découpage rapide dès qu'elle a fini (si rien n'a été validé).
+      const result = await followJob(r.job, (j) => { const p = $('#dict-progress', out); if (p) p.textContent = aiProgressText(j); });
+      if (!$('#dict-result', box) || out.dataset.locked) return;
+      if (result.mode === 'ai' && result.tasks.length) renderDictTasks(out, result.tasks, 'ai', close);
+      else { const p = $('#dict-progress', out); if (p) p.textContent = `IA indisponible (${result.error || '?'}) : découpage simple conservé.`; }
+    } catch (e) { fail(e); }
+  };
+  $('#dict-parse', box).onclick = parse;
+  if (initialText) parse();
+}
+
+function browserDictation(box, status, micBtn) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const r = new SR();
+  r.lang = 'fr-FR';
+  r.interimResults = true;
+  r.continuous = true;
+  const ta = $('#dict-text', box);
+  const base = ta.value;
+  micBtn.classList.add('on');
+  status.textContent = 'J’écoute (dictée du navigateur)… clique pour terminer';
+  r.onresult = (e) => { ta.value = `${base} ${[...e.results].map((x) => x[0].transcript).join(' ')}`.trim(); };
+  r.onend = () => { micBtn.classList.remove('on'); status.textContent = 'Terminé'; };
+  micBtn.onclick = () => r.stop();
+  r.start();
+}
+
+function renderDictTasks(out, tasks, mode, close) {
+  out.dataset.mode = mode;
+  const areaOpts = (sel) => `<option value="">À classer</option>${state.areas.map((a) => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.title)}</option>`).join('')}`;
+  const whenOpts = (w) => [['', 'Sans date'], ['today', "Aujourd'hui"], ['evening', 'Ce soir'], ['someday', 'Un jour']].concat(w && !['today', 'evening', 'someday'].includes(w) ? [[w, dayLabel(w)]] : []).map(([v, l]) => `<option value="${esc(v)}" ${v === (w || '') ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  out.innerHTML = `
+    <div class="dict-head">${mode === 'ai' ? `<span class="ai-pill">${icon('sparkle', 11, 'currentColor')} rangé par l’IA</span>` : `<span class="reasons" id="dict-progress">Découpage rapide… l’IA affine</span>`}</div>
+    <div class="dict-list ${mode === 'ai' ? 'ai' : ''}">${tasks.map((t, i) => `
+      <div class="dict-item" data-i="${i}">
+        <span class="bullet">•</span>
+        <div class="dict-main">
+          <input class="dict-title" value="${esc(t.title)}">
+          <div class="dict-meta">
+            ${t.new_area ? `<span class="badge ai-badge">nouveau projet : ${esc(t.new_area)}</span>` : `<select class="dict-area">${areaOpts(t.area_id)}</select>`}
+            ${t.project ? `<span class="badge">${esc(t.project)}</span>` : ''}
+            <select class="dict-when">${whenOpts(t.when)}</select>
+            ${t.deadline ? `<span class="badge deadline soon">${icon('flag', 11, 'currentColor')} ${esc(dayLabel(t.deadline))}</span>` : ''}
+            ${t.priority ? `<span class="badge prio p${t.priority}">${'!'.repeat(t.priority)}</span>` : ''}
+            ${t.checklist?.length ? `<span class="badge">${icon('checklist', 11, 'currentColor')} ${t.checklist.map(esc).join(', ')}</span>` : ''}
+            ${t.notes ? `<span class="reasons">${esc(t.notes)}</span>` : ''}
+          </div>
+        </div>
+        <button class="icon-btn" data-rm title="Retirer">${icon('x', 13, 'currentColor')}</button>
+      </div>`).join('')}</div>
+    <div class="row-end"><span class="reasons">Tu peux corriger avant d’ajouter.</span><button class="btn primary" id="dict-create">Ajouter ${tasks.length} tâche${tasks.length > 1 ? 's' : ''}</button></div>`;
+  const list = tasks.map((t) => ({ ...t }));
+  for (const row of $$('.dict-item', out)) {
+    const t = list[Number(row.dataset.i)];
+    $('.dict-title', row).oninput = (e) => { out.dataset.locked = '1'; t.title = e.target.value; };
+    const sel = $('.dict-area', row);
+    if (sel) sel.onchange = (e) => { out.dataset.locked = '1'; t.area_id = e.target.value || null; t.area = null; t.project_id = null; t.project = null; };
+    $('.dict-when', row).onchange = (e) => { out.dataset.locked = '1'; t.when = e.target.value || null; };
+    $('[data-rm]', row).onclick = () => { out.dataset.locked = '1'; t._removed = true; row.remove(); };
+  }
+  $('#dict-create', out).onclick = async () => {
+    out.dataset.locked = '1';
+    const keep = list.filter((t) => !t._removed && t.title.trim());
+    try {
+      const r = await POST('/api/voice/create', { tasks: keep, source: 'dictee' });
+      close();
+      toast(`${r.created.length} tâche(s) ajoutée(s) ✦`, { label: 'Annuler', run: () => POST('/api/ai/undo', { batch: r.batch }).then(refresh) });
+      refresh();
+    } catch (e) { fail(e); }
+  };
+}
+
+// ---------- Demander à l'IA (l'IA agit dans l'app) ----------
+function openCommand(initial = '') {
+  const examples = [`Reporte tout ce qui concerne ${exampleArea(1)} à lundi`, `Crée une mission « Salon professionnel » dans ${exampleArea(0)} avec 4 tâches pour démarrer`, 'Qu’est-ce qui est en retard ?', 'Mets mes 3 tâches les plus urgentes dans Aujourd’hui'];
+  const { box, close } = sheet(`
+    <div class="sheet-head">${icon('sparkle', 18, 'var(--ai-1)')}<h3 class="ai-text">Demander à l’IA</h3><span class="spacer"></span><button class="icon-btn" data-x>${icon('x', 16, 'currentColor')}</button></div>
+    <p class="reasons">Ton assistant local agit directement : il crée, replanifie, termine ou range des tâches. Tout ce qu’il touche est marqué ✦ et annulable.</p>
+    <div class="cmd-row"><textarea id="cmd-text" rows="2" placeholder="Ex. ${esc(examples[0])}">${esc(initial)}</textarea><button class="icon-btn" id="cmd-mic" title="Dicter">${icon('mic', 18, 'currentColor')}</button></div>
+    <div class="chips">${examples.map((x) => `<button class="chip" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+    <div class="row-end"><button class="btn ai-btn" id="cmd-go">${icon('sparkle', 13, 'currentColor')} Exécuter</button></div>
+    <div id="cmd-out"></div>`, { wide: true });
+  $('[data-x]', box).onclick = close;
+  const ta = $('#cmd-text', box);
+  setTimeout(() => ta.focus(), 30);
+  for (const c of $$('[data-ex]', box)) c.onclick = () => { ta.value = c.dataset.ex; ta.focus(); };
+  ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(); } };
+  $('#cmd-mic', box).onclick = () => { close(); openDictationForCommand(); };
+  const run = async () => {
+    const text = ta.value.trim();
+    if (!text) return;
+    const out = $('#cmd-out', box);
+    out.innerHTML = `<div class="ai-card running"><span class="shimmer">L’IA lit tes tâches…</span></div>`;
+    try {
+      const job = await POST('/api/ai/command', { text });
+      state.aiBusy = true;
+      const r = await followJob(job, (j) => { const el = $('.shimmer', out); if (el) el.textContent = aiProgressText(j); });
+      state.aiBusy = false;
+      out.innerHTML = `<div class="ai-card"><div class="ai-answer">${esc(r.reponse || 'C’est fait.')}</div>
+        ${r.actions.length ? `<ul class="ai-actions">${r.actions.map((a) => `<li>${icon('sparkle', 11, 'currentColor')} ${esc(a.label)}</li>`).join('')}</ul>` : ''}
+        ${r.errors?.length ? `<div class="reasons">⚠️ ${r.errors.map(esc).join(' · ')}</div>` : ''}
+        ${r.batch ? `<div class="row-end"><button class="btn small" id="cmd-undo">${icon('undo', 12, 'currentColor')} Annuler tout</button></div>` : ''}</div>`;
+      $('#cmd-undo', out)?.addEventListener('click', async () => { const u = await POST('/api/ai/undo', { batch: r.batch }); toast(`${u.undone} action(s) annulée(s)`); refresh(); $('#cmd-undo', out).remove(); });
+      ta.value = '';
+      refresh();
+    } catch (e) {
+      state.aiBusy = false;
+      out.innerHTML = `<div class="card"><p>❌ ${esc(e.message)}</p></div>`;
+    }
+  };
+  $('#cmd-go', box).onclick = run;
+}
+
+// Dictée vocale d'une commande : on enregistre, on transcrit, puis on ouvre la commande pré-remplie.
+async function openDictationForCommand() {
+  const { box, close } = sheet(`<div class="sheet-head">${icon('mic', 18, 'var(--accent)')}<h3>Parle à l’IA</h3></div><div class="mic-zone"><button class="mic-btn on" id="mic-btn">${icon('mic', 28, '#fff')}</button><span id="mic-status" class="reasons">J’écoute… clique pour terminer</span></div>`);
+  try {
+    const rec = await recordWav();
+    $('#mic-btn', box).onclick = async () => {
+      $('#mic-status', box).textContent = 'Transcription…';
+      const { blob } = await rec.stop();
+      const res = await fetch('/api/voice/transcribe?lang=fr', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: blob });
+      const data = await res.json();
+      close();
+      if (!res.ok) return fail(new Error(data.error));
+      openCommand(data.text);
+    };
+  } catch (e) { close(); fail(e); }
+}
+
+// ---------- Agent d'optimisation ----------
+async function openOptimizer(params, label) {
+  const { box, close } = sheet(`<div class="sheet-head">${icon('sparkle', 18, 'var(--ai-1)')}<h3 class="ai-text">Optimiser « ${esc(label)} »</h3><span class="spacer"></span><button class="icon-btn" data-x>${icon('x', 16, 'currentColor')}</button></div>
+    <div id="opt-out"><div class="ai-card running"><span class="shimmer">L’agent relit tes tâches…</span></div></div>`, { wide: true });
+  $('[data-x]', box).onclick = close;
+  const out = $('#opt-out', box);
+  try {
+    const job = await POST('/api/ai/optimize', params);
+    const r = await followJob(job, (j) => { const el = $('.shimmer', out); if (el) el.textContent = aiProgressText(j); });
+    if (!r.actions.length) { out.innerHTML = `<div class="ai-card"><p>${esc(r.analyse || 'Rien à améliorer : tout est clair et bien rangé 👌')}</p></div>`; return; }
+    const batch = `agent-${Date.now().toString(36)}`;
+    out.innerHTML = `<div class="ai-card"><p>${esc(r.analyse || '')}</p>
+      <div class="opt-list">${r.actions.map((a, i) => `<div class="opt-item" data-i="${i}"><div><div><b>${esc(a.label)}</b></div><div class="reasons">${esc(a.title)}${a.reason ? ` — ${esc(a.reason)}` : ''}${a.steps ? `<br>${a.steps.map(esc).join(' · ')}` : ''}</div></div><button class="btn small ai-btn" data-apply="${i}">Appliquer</button></div>`).join('')}</div>
+      <div class="row-end"><button class="btn small" id="opt-undo" hidden>${icon('undo', 12, 'currentColor')} Annuler</button><button class="btn ai-btn" id="opt-all">Tout appliquer</button></div></div>`;
+    const apply = async (i) => {
+      const btn = $(`[data-apply="${i}"]`, out);
+      if (!btn || btn.disabled) return;
+      await POST('/api/ai/optimize/apply', { action: r.actions[i], batch });
+      btn.disabled = true;
+      btn.textContent = '✓';
+      $('#opt-undo', out).hidden = false;
+    };
+    for (const b of $$('[data-apply]', out)) b.onclick = () => apply(Number(b.dataset.apply)).then(refresh, fail);
+    $('#opt-all', out).onclick = async () => { for (let i = 0; i < r.actions.length; i++) await apply(i).catch(() => {}); toast('Optimisations appliquées ✦'); refresh(); };
+    $('#opt-undo', out).onclick = async () => { const u = await POST('/api/ai/undo', { batch }); toast(`${u.undone} changement(s) annulé(s)`); close(); refresh(); };
+  } catch (e) {
+    out.innerHTML = `<div class="card"><p>❌ ${esc(e.message)}</p></div>`;
+  }
+}
+
+// ---------- Rapport du jour ----------
+async function renderReport() {
+  const date = state.reportDate || todayIso();
+  setHeader('Rapport du jour', esc(dayLabel(date, { long: true })), `<div class="seg"><button data-rday="-1">‹</button><button data-rday="0">Aujourd'hui</button><button data-rday="1">›</button></div><button class="btn ai-btn" data-act="evening-report">${icon('moon', 13, 'currentColor')} Bilan IA + demain</button>`, 'report');
+  $('#content').innerHTML = '<div class="empty">Calcul…</div>';
+  const [r, quote] = await Promise.all([GET(`/api/report?date=${date}`), GET(`/api/quote?kind=evening&date=${date}`)]);
+  const maxH = Math.max(1, ...r.hours);
+  const circ = 2 * Math.PI * 34;
+  let html = `<div class="report-top">
+    <div class="score-ring"><svg viewBox="0 0 80 80" width="96" height="96"><circle cx="40" cy="40" r="34" fill="none" stroke="var(--line)" stroke-width="8"/><circle cx="40" cy="40" r="34" fill="none" stroke="url(#sg)" stroke-width="8" stroke-linecap="round" stroke-dasharray="${(r.score / 100) * circ} ${circ}" transform="rotate(-90 40 40)"/><defs><linearGradient id="sg"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--today)"/></linearGradient></defs></svg><div class="score-v">${r.score}<small>/100</small></div></div>
+    <div><div class="report-label">${esc(r.label)}</div><div class="reasons">${r.completed.length} terminée(s)${r.planned ? ` sur ${r.planned} prévue(s)` : ''} · ${esc(r.time.total)} suivies${r.time.focus_sessions ? ` · ${r.time.focus_sessions} session(s) focus` : ''}</div>
+    <div class="reasons">Moyenne 7 jours : ${r.average_7_days.completed.toFixed(1)} tâches · ${duration(r.average_7_days.seconds)}</div></div></div>`;
+  html += `<div class="stat-row">
+    <div class="stat"><div class="v">${r.completed.length}</div><div class="l">tâches terminées</div></div>
+    <div class="stat"><div class="v">${duration(r.time.total_seconds)}</div><div class="l">temps suivi</div></div>
+    <div class="stat"><div class="v">${r.activity ? duration(r.activity.active_seconds) : '—'}</div><div class="l">${r.activity ? 'actif sur le Mac' : 'capteur désactivé'}</div></div>
+    <div class="stat"><div class="v">${r.overdue}</div><div class="l">en retard</div></div></div>`;
+  if (r.hours.some(Boolean)) html += `<div class="group"><div class="group-title">Heures de travail</div><div class="days-chart hours">${r.hours.map((m, h) => `<div class="day-col" title="${h} h : ${m} min"><div class="b" style="height:${(m / maxH) * 90}%"></div><div class="d">${h % 3 === 0 ? h : ''}</div></div>`).join('')}</div></div>`;
+  if (r.time.areas.length) html += `<div class="group"><div class="group-title">Temps par projet</div><div class="bars">${r.time.areas.map((a) => `<div class="bar-row"><span class="name">${esc(a.area_title)}</span><div class="bar-track"><div class="bar" style="width:${a.share * 100}%;background:${esc(a.color || 'var(--accent)')}"></div></div><span class="val">${esc(a.human)} · ${Math.round(a.share * 100)} %</span></div>`).join('')}</div></div>`;
+  if (r.completed.length) html += `<div class="group"><div class="group-title">Terminé</div>${r.completed.map((t) => `<div class="entry"><span class="check done" style="width:15px;height:15px"></span><span class="what">${esc(t.title)} <span class="reasons">${esc(t.project || t.area || '')}</span></span></div>`).join('')}</div>`;
+  if (r.activity?.apps?.length) html += `<div class="group"><div class="group-title">Applications</div>${r.activity.apps.map((a) => `<div class="entry"><span class="what">${esc(a.app)}</span><span class="dur">${duration(a.seconds)}</span></div>`).join('')}</div>`;
+  if (r.tips.length) html += `<div class="card"><h3>Conseils</h3>${r.tips.map((t) => `<p>• ${esc(t)}</p>`).join('')}</div>`;
+  html += `<blockquote class="quote big">« ${esc(quote.text)} »<br><span>— ${esc(quote.author)}${quote.source ? `, <em>${esc(quote.source)}</em>` : ''}</span></blockquote>`;
+  const ev = date === todayIso() ? state.aiToday?.evening : null;
+  if (ev?.status === 'done' || ev?.status === 'fallback') html += `<div class="ai-card brief"><div class="brief-body"><div class="summary ai-text-block">${markdown(ev.content)}</div></div></div>`;
+  $('#content').innerHTML = html;
+  for (const b of $$('[data-rday]')) b.onclick = () => { const n = Number(b.dataset.rday); state.reportDate = n === 0 ? todayIso() : addDays(date, n); renderReport(); };
+}
+document.addEventListener('click', async (e) => {
+  if (!e.target.closest('[data-act="evening-report"]')) return;
+  try {
+    await POST('/api/ai/report', { kind: 'evening', force: true });
+    toast('Bilan du soir en préparation : il apparaîtra dans Aujourd’hui.');
+    go({ type: 'today' });
+  } catch (err) { fail(err); }
+});
+
+// ---------- Matrice urgent / important ----------
+async function renderMatrix() {
+  setHeader('Matrice des priorités', 'Urgent / important : décide vite quoi faire, planifier, expédier ou lâcher.', '', 'matrix');
+  const m = await GET('/api/matrix');
+  const quad = (key, title, hint, cls) => `<div class="quad ${cls}"><div class="quad-title">${title}<span class="reasons">${hint}</span></div>${m[key].length ? m[key].slice(0, 12).map((t) => `<div class="quad-item ${t.ai_origin ? 'ai' : ''}" data-open="${t.id}"><span class="check" data-done="${t.id}"></span><span>${esc(t.title)}</span><span class="reasons">${esc(t.project_title || t.area_title || '')}</span></div>`).join('') : '<div class="reasons" style="padding:8px">Rien ici</div>'}</div>`;
+  $('#content').innerHTML = `<div class="matrix">
+    ${quad('do', '🔥 À faire maintenant', 'urgent et important', 'q-do')}
+    ${quad('plan', '📅 À planifier', 'important, pas urgent', 'q-plan')}
+    ${quad('delegate', '⚡ À expédier', 'urgent, peu important', 'q-delegate')}
+    ${quad('later', '🌙 Plus tard', 'ni urgent ni important', 'q-later')}</div>
+    <p class="reasons" style="margin-top:12px">Important = priorité moyenne ou haute, ou tag « important ». Urgent = échéance dans 2 jours ou moins, ou tag « urgent ».</p>`;
+  for (const el of $$('[data-open]')) el.onclick = (e) => { if (e.target.closest('[data-done]')) return; openTask(el.dataset.open); };
+  for (const el of $$('[data-done]')) el.onclick = async () => { await POST(`/api/tasks/${el.dataset.done}/complete`).catch(fail); renderMatrix(); loadSidebar(); };
+}
+
+// ---------- Assistant IA ----------
+async function renderAI() {
+  setHeader('<span class="ai-text">Assistant IA</span>', 'Ton IA locale : elle prépare tes journées, range tes dictées et agit quand tu lui demandes.', `<button class="btn ai-btn" id="ai-ask">${icon('sparkle', 13, 'currentColor')} Demander à l’IA</button>`, 'sparkle');
+  $('#content').innerHTML = '<div class="empty">Chargement…</div>';
+  const [st, actions, reports] = await Promise.all([GET('/api/ai/status?fresh=1'), GET('/api/ai/actions?limit=60'), GET('/api/ai/reports?limit=10')]);
+  const gpu = st.loaded?.gpu_percent;
+  let html = `<div class="stat-row">
+    <div class="stat"><div class="v">${st.available ? '● En ligne' : '○ Hors ligne'}</div><div class="l">${esc(st.model || st.configured_model || '')}</div></div>
+    <div class="stat"><div class="v">${st.last_speed ? `${st.last_speed} mots/s` : '—'}</div><div class="l">vitesse de la dernière réponse</div></div>
+    <div class="stat"><div class="v">${st.loaded ? `${gpu} % GPU` : 'non chargé'}</div><div class="l">${st.loaded ? 'modèle en mémoire' : 'se charge à la première demande'}</div></div>
+    <div class="stat"><div class="v">${st.whisper?.available ? '● Prête' : '○ Absente'}</div><div class="l">transcription vocale</div></div></div>`;
+  if (!st.available) html += `<div class="card"><h3>L’IA locale ne répond pas</h3><p>${esc(st.error || st.hint || '')}</p><p>Ordo continue de marcher sans elle : briefings et dictée passent en mode simple.</p></div>`;
+  if (st.loaded && gpu < 100) html += `<div class="card"><h3>Pour accélérer</h3><p>${100 - gpu} % du modèle tourne sur le processeur, ce qui le ralentit. Dans le Terminal : <code>sudo sysctl iogpu.wired_limit_mb=20480</code> (à refaire après un redémarrage), ou un contexte plus petit dans les réglages.</p></div>`;
+  html += `<div class="card"><h3>Agents</h3><div class="chips">
+    <button class="chip ai-chip" data-agent="inbox">${icon('sparkle', 11, 'currentColor')} Trier « À classer »</button>
+    <button class="chip ai-chip" data-agent="today">${icon('sparkle', 11, 'currentColor')} Optimiser Aujourd’hui</button>
+    <button class="chip ai-chip" data-agent="anytime">${icon('sparkle', 11, 'currentColor')} Relire À tout moment</button>
+    <button class="chip ai-chip" data-agent="brief">${icon('sparkle', 11, 'currentColor')} Refaire le briefing</button>
+    <button class="chip ai-chip" data-agent="evening">${icon('moon', 11, 'currentColor')} Bilan du soir</button></div></div>`;
+  const batches = new Map();
+  for (const a of actions) (batches.get(a.batch) || batches.set(a.batch, []).get(a.batch)).push(a);
+  html += `<div class="group"><div class="group-title">Ce que l’IA a fait <span class="sub">${actions.length} action(s) récentes</span></div>${actions.length ? [...batches].map(([b, list]) => `<div class="ai-batch"><div class="ai-batch-head"><span class="ai-pill">${icon('sparkle', 11, 'currentColor')} ${esc(AI_SOURCES[list[0].source] || list[0].source)}</span><span class="reasons">${new Date(list[0].created_at).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span><span class="spacer"></span>${list.some((a) => !a.undone) ? `<button class="btn small" data-undo-batch="${esc(b)}">${icon('undo', 12, 'currentColor')} Annuler</button>` : '<span class="reasons">annulé</span>'}</div>${list.map((a) => `<div class="entry ${a.undone ? 'is-undone' : ''}"><span class="what">${esc(a.label)}</span></div>`).join('')}</div>`).join('') : '<div class="empty" style="padding:20px">Rien pour l’instant.</div>'}</div>`;
+  if (reports.length) html += `<div class="group"><div class="group-title">Briefings et bilans</div>${reports.map((r) => `<details class="report-item"><summary>${r.kind === 'evening' ? '🌙 Bilan' : '☀️ Briefing'} · ${esc(dayLabel(r.day, { long: true }))} <span class="reasons">${esc(r.status)}${r.model ? ` · ${esc(r.model)}` : ''}</span></summary><div class="summary">${markdown(r.content || r.error || '')}</div></details>`).join('')}</div>`;
+  $('#content').innerHTML = html;
+  $('#ai-ask').onclick = () => openCommand();
+  for (const b of $$('[data-undo-batch]')) b.onclick = async () => { const u = await POST('/api/ai/undo', { batch: b.dataset.undoBatch }); toast(`${u.undone} action(s) annulée(s)`); refresh(); };
+  for (const b of $$('[data-agent]')) {
+    b.onclick = async () => {
+      const a = b.dataset.agent;
+      if (a === 'brief' || a === 'evening') { await POST('/api/ai/report', { kind: a === 'brief' ? 'morning' : 'evening', force: true }).catch(fail); toast('En préparation : résultat dans Aujourd’hui'); return go({ type: 'today' }); }
+      openOptimizer({ scope: a }, VIEWS[a]?.title || a);
+    };
+  }
+}
+
+// ---------- Réglages ----------
+async function renderSettings() {
+  setHeader('Réglages & import', '', '', 'settings');
+  const [info, st, ai, auto] = await Promise.all([GET('/api/info'), GET('/api/settings'), GET('/api/ai/status').catch(() => ({})), GET('/api/system/autostart').catch(() => ({}))]);
+  state.settings = st;
+  const config = JSON.stringify({ mcpServers: { ordo: { command: info.node, args: ['--disable-warning=ExperimentalWarning', info.mcp] } } }, null, 2);
+  const days = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
+  const field = (label, html, hint = '') => `<div class="set-row"><label>${label}</label><div>${html}${hint ? `<div class="reasons">${hint}</div>` : ''}</div></div>`;
+  const toggle = (key) => `<label class="switch"><input type="checkbox" data-set="${key}" ${st[key] ? 'checked' : ''}><span></span></label>`;
+  const time = (key) => `<input type="time" data-set="${key}" value="${esc(st[key] || '')}">`;
+  const num = (key, min = 0, max = 600) => `<input type="number" data-set="${key}" min="${min}" max="${max}" value="${esc(st[key])}" style="width:80px">`;
+  $('#content').innerHTML = `
+    <div class="card"><h3>🔔 Notifications et rappels</h3>
+      ${field('Notifications Mac', toggle('notifications_enabled'), 'Rappels de tâches, priorités, pauses, fin de focus et bilan, même quand l’onglet est fermé (le serveur Ordo doit tourner).')}
+      ${field('Tes priorités du jour', time('morning_briefing'), 'Notification avec ton top 3 et la citation du matin.')}
+      ${field('Rappels de priorités', `<input data-set="priority_reminders" data-list value="${esc((st.priority_reminders || []).join(', '))}" placeholder="11:30, 15:30">`, 'Heures séparées par des virgules.')}
+      ${field('Pause après', `${num('break_after_minutes', 0, 240)} min de travail continu`, '0 = pas de rappel de pause.')}
+      ${field('Bilan du soir', time('daily_report_time'))}
+      ${field('Jours de travail', `<div class="seg" id="workdays">${days.map((d, i) => `<button data-day="${i}" class="${(st.workdays || []).includes(i) ? 'on' : ''}">${d}</button>`).join('')}</div>`)}
+      ${field('Heures calmes', `${time('quiet_start')} → ${time('quiet_end')}`, 'Pas de rappel de pause ni de priorité pendant ces heures.')}
+      <button class="btn" id="test-notif">Tester une notification</button></div>
+    <div class="card"><h3>🎯 Focus</h3>
+      ${field('Session focus', `${num('focus_minutes', 5, 180)} min`)}
+      ${field('Pause courte', `${num('short_break_minutes', 1, 60)} min`)}
+      ${field('Objectif du jour', `${num('daily_focus_goal_minutes', 30, 720)} min de travail suivi`, 'Sert au score du rapport du jour.')}</div>
+    <div class="card"><h3>📡 Capteur d’activité</h3>
+      ${field('Activer', toggle('activity_sensor'), 'Chaque minute : l’app au premier plan et si le Mac est inactif. Rien ne quitte ton Mac. Sert au rapport du jour et aux rappels de pause.')}
+      ${field('Inactif après', `${num('idle_threshold_minutes', 1, 60)} min sans clavier ni souris`)}</div>
+    <div class="card ai-card"><h3>${icon('sparkle', 14, 'currentColor')} IA locale</h3>
+      <p>${ai.available ? `● En ligne : <b>${esc(ai.model)}</b>${ai.last_speed ? ` · ${ai.last_speed} mots/s` : ''}` : `○ ${esc(ai.error || ai.hint || 'Hors ligne')}`} · transcription : ${ai.whisper?.available ? '● prête' : `○ ${esc(ai.whisper?.hint || 'absente')}`}</p>
+      ${field('Activer l’IA', toggle('ai_enabled'))}
+      ${field('Pilote automatique', toggle('ai_autopilot'), 'Chaque matin, l’IA range elle-même ta journée (priorités dans Aujourd’hui, surplus reporté). Marqué ✦ et annulable en un clic.')}
+      ${field('Briefing à partir de', time('ai_morning_time'), 'Préparé en arrière-plan à cette heure, ou à l’ouverture de l’app si elle était fermée.')}
+      ${field('Ton prénom', `<input data-set="user_name" value="${esc(st.user_name || '')}" placeholder="facultatif">`)}
+      ${field('Modèle', `<input data-set="ai_model" value="${esc(st.ai_model)}" list="models-list"><datalist id="models-list">${(ai.models || []).map((m) => `<option value="${esc(m.name)}">`).join('')}</datalist>`, (ai.models || []).length ? `Installés : ${ai.models.map((m) => esc(m.name)).join(', ')}` : '')}
+      ${field('Mémoire de contexte', `${num('ai_num_ctx', 2048, 32768)} jetons`, 'Plus petit = plus rapide et moins de mémoire. 6144 convient à un Mac 24 Go.')}
+      ${field('Garder en mémoire', `<input data-set="ai_keep_alive" value="${esc(st.ai_keep_alive)}" style="width:80px">`, 'Ex. 5m, 30m : le modèle reste chargé ce temps après usage (réponses suivantes plus rapides, mais 17 Go occupés).')}
+      ${field('Adresse Ollama', `<input data-set="ai_url" value="${esc(st.ai_url)}">`)}
+      <button class="btn" id="ai-warm">Précharger le modèle</button></div>
+    ${auto.supported ? `<div class="card"><h3>🚀 Démarrage automatique</h3>
+      ${field('Lancer Ordo et l’IA avec le Mac', `<label class="switch"><input type="checkbox" id="autostart" ${auto.ordo ? 'checked' : ''}><span></span></label>`, 'Ordo et Ollama démarrent seuls à l’ouverture de ta session et redémarrent s’ils s’arrêtent. Pas besoin de mot de passe administrateur.')}
+      <div id="autostart-state" class="reasons">${auto.ordo ? `Actif${auto.ollama ? ' (Ordo + IA locale)' : ' (Ordo)'}${auto.managed ? '' : ' · prendra le relais au prochain démarrage'}` : 'Inactif : Ordo se lance avec « Lancer Ordo.command ».'}</div></div>` : ''}
+    <div class="card"><h3>Importer depuis Things 3</h3>
+      <p>Copie toutes tes tâches, projets, zones, sections, tags, checklists, échéances et rappels depuis la base locale de Things. Les zones Things deviennent des projets Ordo, et les projets Things des missions. Ré-importable sans doublon.</p>
+      <p>Si macOS bloque l’accès : Réglages Système → Confidentialité et sécurité → Accès complet au disque → active « Terminal » (ou l’app qui lance Ordo), puis relance Ordo.</p>
+      <div class="inline-form" style="padding:6px 0"><input id="things-path" placeholder="Chemin de main.sqlite (vide = détection automatique)" style="flex:1;min-width:240px"><button class="btn primary" id="import-things">Importer</button></div>
+      <div id="import-result" class="reasons"></div></div>
+    <div class="card"><h3>Connecteur MCP pour Claude</h3>
+      <p>Dans le Terminal, depuis le dossier d’Ordo : <code>npm run setup-mcp</code>. Ça l’ajoute à Claude Desktop et à Claude Code, puis redémarre Claude Desktop. Ce que Claude crée ou modifie apparaît avec le marquage ✦.</p>
+      <pre class="code">${esc(config)}</pre>
+      <p>Claude Code : <code>claude mcp add ordo -s user -- "${esc(info.node)}" --disable-warning=ExperimentalWarning "${esc(info.mcp)}"</code></p></div>
+    <div class="card"><h3>Raccourcis (comme dans Things)</h3><p>
+      <b>⌘1 … ⌘6</b> (ou ⌥1…⌥6) : À classer, Aujourd’hui, À venir, À tout moment, Un jour, Archive · <b>N</b> ou <b>Espace</b> : nouvelle tâche · <b>⌘F</b> ou <b>/</b> : recherche · <b>⌘K</b> : terminer la tâche sélectionnée (sinon recherche)<br>
+      Tâche sélectionnée : <b>T</b> Aujourd’hui · <b>E</b> Ce soir · <b>R</b> À tout moment · <b>O</b> Un jour · <b>F</b> session focus · <b>⌘↩</b> terminer (⌘T, ⌘E, ⌘R, ⌘O marchent quand le navigateur les laisse passer)<br>
+      <b>D</b> : dicter · <b>I</b> : demander à l’IA · Saisie rapide : <b>#tag</b>, <b>!</b>/<b>!!</b>/<b>!!!</b>, <b>@demain</b>, <b>@lundi</b>, <b>@ce-soir</b>, <b>@un-jour</b></p></div>
+    <div class="card"><h3>Données</h3><p>Toutes tes données sont dans un seul fichier sur ce Mac : <code>${esc(info.db)}</code>. Sauvegarde-le pour faire une copie de sécurité.</p>
+      <button class="btn danger" id="clear-activity">Effacer l’historique du capteur</button></div>`;
+  const save = async (patch) => {
+    try {
+      state.settings = await PATCH('/api/settings', patch);
+      toast('Réglage enregistré');
+    } catch (e) { fail(e); }
+  };
+  for (const el of $$('[data-set]')) {
+    el.onchange = () => {
+      const k = el.dataset.set;
+      let v = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value;
+      if ('list' in el.dataset) v = el.value.split(',').map((x) => x.trim()).filter(Boolean);
+      save({ [k]: v });
+    };
+  }
+  for (const b of $$('#workdays button')) {
+    b.onclick = () => {
+      b.classList.toggle('on');
+      save({ workdays: $$('#workdays button.on').map((x) => Number(x.dataset.day)) });
+    };
+  }
+  $('#test-notif').onclick = () => POST('/api/notifications/test').then(() => toast('Notification envoyée (regarde en haut à droite de l’écran)'), fail);
+  $('#ai-warm').onclick = () => POST('/api/ai/warmup').then((r) => toast(r.already_loaded ? 'Déjà en mémoire' : r.ok ? 'Chargement du modèle en cours (≈ 20 s)' : 'IA indisponible'), fail);
+  if ($('#autostart')) $('#autostart').onchange = async (e) => {
+    const on = e.target.checked;
+    try {
+      await POST('/api/system/autostart', { on });
+      $('#autostart-state').textContent = on ? 'Activation… Ordo redémarre, la page se recharge dans quelques secondes.' : 'Démarrage automatique retiré.';
+      if (on) {
+        // Le serveur est remplacé par la version automatique : on attend qu'il revienne.
+        await sleep(4000);
+        for (let i = 0; i < 20; i++) {
+          try { await GET('/api/counts'); return location.reload(); } catch { await sleep(1500); }
+        }
+      }
+    } catch (err) { fail(err); }
+  };
+  $('#clear-activity').onclick = async () => { if (await confirmBox('Effacer tout l’historique d’activité ?')) POST('/api/activity/clear').then(() => toast('Historique effacé'), fail); };
+  $('#import-things').onclick = async () => {
+    const out = $('#import-result');
+    out.textContent = 'Import en cours…';
+    try {
+      const r = await POST('/api/import/things', { path: $('#things-path').value.trim() || undefined });
+      out.textContent = `✅ ${r.tasks} tâches, ${r.projects} missions, ${r.areas} projets, ${r.headings} sections, ${r.tags} tags, ${r.checklist_items} éléments de checklist importés depuis ${r.file}`;
+      loadSidebar();
+    } catch (e) {
+      out.textContent = `❌ ${e.message}`;
+    }
+  };
+}

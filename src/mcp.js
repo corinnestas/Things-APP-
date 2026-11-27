@@ -4,11 +4,15 @@
 import readline from 'node:readline';
 import { openDb } from './db.js';
 import { createStore, humanDuration } from './store.js';
-import { summarize, prioritize } from './insights.js';
+import { summarize, prioritize, eisenhower, dailyReport } from './insights.js';
 import { importThings, findThingsDatabase } from './import-things.js';
+import * as ai from './ai.js';
+import { quoteOfDay } from './quotes.js';
 
 const store = createStore(openDb());
-const VERSION = '1.0.0';
+const VERSION = '2.0.0';
+// Ce que Claude crée ou modifie par ce connecteur est marqué « IA » dans l'app (dégradé de couleur).
+const BY_CLAUDE = { ai_origin: 'claude', ai_reason: 'Créée par Claude (connecteur MCP)' };
 
 const str = (description) => ({ type: 'string', description });
 const num = (description) => ({ type: 'number', description });
@@ -19,8 +23,8 @@ const obj = (properties, required = []) => ({ type: 'object', properties, requir
 const WHEN = str("Quand : 'inbox', 'today' (aujourd'hui), 'evening' (ce soir), 'tomorrow', 'anytime', 'someday', un jour de la semaine ('lundi'), '+3' (dans 3 jours) ou une date YYYY-MM-DD. Vide = À tout moment.");
 const DATE = str("Date : YYYY-MM-DD, 'today', 'demain', 'vendredi', '+7'… ('' pour effacer)");
 const TASK_REF = str("Id de la tâche, ou son titre (exact ou partiel s'il est unique)");
-const PROJECT_REF = str('Id ou nom du projet');
-const AREA_REF = str('Id ou nom de la zone (area)');
+const PROJECT_REF = str('Id ou nom de la mission (dans Ordo, une « mission » regroupe des tâches)');
+const AREA_REF = str("Id ou nom du projet (dans Ordo, un « projet » est un grand domaine ou client, ex. un client ou un bien, qui contient des missions)");
 
 const taskOut = (t) => ({
   id: t.id,
@@ -38,6 +42,7 @@ const taskOut = (t) => ({
   checklist: t.checklist?.length ? t.checklist.map((c) => `${c.done ? '[x]' : '[ ]'} ${c.title} (${c.id})`) : undefined,
   repeat: t.repeat ? `tous les ${t.repeat.every} ${t.repeat.unit}` : undefined,
   overdue: t.overdue || undefined,
+  ai: t.ai_origin ? `créée par l'IA (${t.ai_origin})` : t.ai_touched_at ? "modifiée par l'IA" : undefined,
   time_spent: t.time_spent_seconds ? humanDuration(t.time_spent_seconds) : undefined,
   completed_at: t.completed_at || undefined,
 });
@@ -102,13 +107,13 @@ const TOOLS = [
       },
       ['title'],
     ),
-    run: (a) => taskOut(store.createTask(a)),
+    run: (a) => taskOut(store.createTask({ ...a, ...BY_CLAUDE })),
   },
   {
     name: 'create_tasks',
     description: 'Crée plusieurs tâches en une fois (mêmes champs que create_task pour chacune).',
     inputSchema: obj({ tasks: { type: 'array', items: { type: 'object' }, description: 'Liste de tâches { title, when, project, … }' } }, ['tasks']),
-    run: (a) => ({ created: a.tasks.map((t) => taskOut(store.createTask(t))) }),
+    run: (a) => ({ created: a.tasks.map((t) => taskOut(store.createTask({ ...t, ...BY_CLAUDE }))) }),
   },
   {
     name: 'update_task',
@@ -131,7 +136,7 @@ const TOOLS = [
       },
       ['task'],
     ),
-    run: ({ task, ...patch }) => taskOut(store.updateTask(store.resolveTask(task).id, patch)),
+    run: ({ task, ...patch }) => taskOut(store.updateTask(store.resolveTask(task).id, { ...patch, by_ai: true, ai_reason: 'Modifiée par Claude (connecteur MCP)' })),
   },
   {
     name: 'complete_task',
@@ -318,9 +323,78 @@ const TOOLS = [
   },
 ];
 
+// ---------- Outils v2 : rapport du jour, matrice, focus, IA locale, réglages ----------
+TOOLS.push(
+  {
+    name: 'daily_report',
+    description: 'Rapport de productivité d’une journée : score /100, tâches terminées, temps par projet et mission, sessions focus, activité, comparaison avec la moyenne sur 7 jours, conseils.',
+    inputSchema: obj({ date: str('YYYY-MM-DD (défaut : aujourd’hui)') }),
+    run: (a) => dailyReport(store, { date: a.date }),
+  },
+  {
+    name: 'eisenhower_matrix',
+    description: 'Classe les tâches disponibles en matrice urgent / important : do (faire maintenant), plan (planifier), delegate (déléguer ou expédier), later (plus tard).',
+    inputSchema: obj({}),
+    run: () => Object.fromEntries(Object.entries(eisenhower(store)).map(([k, list]) => [k, list.slice(0, 15).map((t) => ({ id: t.id, title: t.title, project: t.project_title, area: t.area_title, deadline: t.deadline, score: t.score, reasons: t.reasons }))])),
+  },
+  {
+    name: 'start_focus',
+    description: 'Démarre une session focus (Pomodoro) sur une tâche, une mission ou un projet. Une notification Mac signale la fin et propose une pause.',
+    inputSchema: obj({ task: TASK_REF, project: PROJECT_REF, area: AREA_REF, minutes: num('Durée (défaut : réglage, 25 min)') }),
+    run: (a) => store.startTimer({ ...a, focus_minutes: Number(a.minutes) || store.getSettings().focus_minutes || 25 }),
+  },
+  {
+    name: 'ai_briefing',
+    description: "Briefing du matin ou bilan du soir rédigé par l'IA locale d'Ordo (Qwen via Ollama), avec citation du jour. Renvoie le dernier du jour, ou le génère (peut prendre quelques minutes).",
+    inputSchema: obj({ kind: { type: 'string', enum: ['morning', 'evening'], description: 'morning = briefing, evening = bilan + prévision de demain' }, regenerate: bool('Forcer une nouvelle génération') }),
+    run: async (a) => {
+      const kind = a.kind || 'morning';
+      const existing = ai.latestReport(store, { day: store.today(), kind });
+      const r = existing && !a.regenerate && existing.status !== 'running' ? existing : await ai.generateReport(store, { kind, force: !!a.regenerate, wait: true });
+      return { status: r.status, content: r.content, suggestions: r.suggestions, applied_by_autopilot: r.applied, error: r.error || undefined };
+    },
+  },
+  {
+    name: 'ai_command',
+    description: "Demande en langage naturel exécutée par l'IA locale d'Ordo (créer, replanifier, terminer, ranger des tâches…). Les changements sont marqués « IA » et annulables (ai_undo).",
+    inputSchema: obj({ text: str('La demande, ex. « reporte tout le projet Maison à lundi »') }, ['text']),
+    run: (a) => ai.runCommand(store, a.text),
+  },
+  {
+    name: 'ai_actions',
+    description: "Historique des actions faites par l'IA dans Ordo (pilote automatique, commandes, dictée, agent), avec leur lot pour annuler.",
+    inputSchema: obj({ limit: num('Nombre (défaut 30)') }),
+    run: (a) => ai.listActions(store, { limit: a.limit || 30 }),
+  },
+  {
+    name: 'ai_undo',
+    description: "Annule une action de l'IA (id) ou tout un lot (batch).",
+    inputSchema: obj({ id: num("Id d'une action"), batch: str('Lot entier') }),
+    run: (a) => ai.undoActions(store, a),
+  },
+  {
+    name: 'quote_of_day',
+    description: 'Citation du jour : productivité le matin, repos le soir.',
+    inputSchema: obj({ kind: { type: 'string', enum: ['morning', 'evening'] } }),
+    run: (a) => quoteOfDay(store.today(), a.kind || 'morning'),
+  },
+  {
+    name: 'get_settings',
+    description: 'Réglages d’Ordo : notifications, rappels de priorités, pauses, focus, horaires calmes, capteur d’activité, IA locale.',
+    inputSchema: obj({}),
+    run: () => store.getSettings(),
+  },
+  {
+    name: 'update_settings',
+    description: 'Modifie des réglages d’Ordo (mêmes clés que get_settings), ex. { "break_after_minutes": 45 }.',
+    inputSchema: { type: 'object', additionalProperties: true },
+    run: (a) => store.updateSettings(a),
+  },
+);
+
 const byName = new Map(TOOLS.map((t) => [t.name, t]));
 
-function handle(msg) {
+async function handle(msg) {
   const { id, method, params } = msg;
   switch (method) {
     case 'initialize':
@@ -329,7 +403,7 @@ function handle(msg) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'ordo', title: 'Ordo — tâches et projets', version: VERSION },
         instructions:
-          "Ordo est le gestionnaire de tâches de l'utilisatrice (inspiré de Things : À classer (vue inbox), Aujourd'hui, À venir, À tout moment, Un jour, Archive (vue logbook), projets, zones, tags). Utilise get_summary pour faire un point, prioritize pour décider quoi faire, et les outils de minuteur pour le suivi du temps par projet. Réponds en français.",
+          "Ordo est le gestionnaire de tâches de l'utilisateur (inspiré de Things : À classer (vue inbox), Aujourd'hui, À venir, À tout moment, Un jour, Archive (vue logbook), tags). Organisation : un « projet » (paramètre area, ex. un client, un bien, l’administratif) contient des « missions » (paramètre project), qui contiennent des tâches. Utilise get_summary pour faire un point, prioritize ou eisenhower_matrix pour décider quoi faire, daily_report pour la productivité, et les minuteurs / start_focus pour le temps passé. Tout ce que tu crées ou modifies est marqué « IA » dans l'app. Réponds en français.",
       };
     case 'ping':
       return {};
@@ -339,7 +413,7 @@ function handle(msg) {
       const tool = byName.get(params?.name);
       if (!tool) throw Object.assign(new Error(`Outil inconnu : ${params?.name}`), { code: -32602 });
       try {
-        const result = tool.run(params.arguments || {});
+        const result = await tool.run(params.arguments || {});
         const text = typeof result?.text === 'string' && params.name === 'get_summary' ? `${result.text}\n\n---\nDonnées :\n${JSON.stringify({ ...result, text: undefined }, null, 2)}` : JSON.stringify(result, null, 2);
         return { content: [{ type: 'text', text }] };
       } catch (e) {
@@ -369,12 +443,18 @@ rl.on('line', (line) => {
   }
   const messages = Array.isArray(msg) ? msg : [msg];
   for (const m of messages) {
-    try {
-      const result = handle(m);
-      if (m.id !== undefined && m.id !== null && result !== undefined) write({ jsonrpc: '2.0', id: m.id, result });
-    } catch (e) {
-      if (m.id !== undefined) write({ jsonrpc: '2.0', id: m.id, error: { code: e.code || -32603, message: e.message } });
-    }
+    handle(m)
+      .then((result) => {
+        if (m.id !== undefined && m.id !== null && result !== undefined) write({ jsonrpc: '2.0', id: m.id, result });
+      })
+      .catch((e) => {
+        if (m.id !== undefined) write({ jsonrpc: '2.0', id: m.id, error: { code: typeof e.code === 'number' ? e.code : -32603, message: e.message } });
+      });
   }
 });
-rl.on('close', () => process.exit(0));
+// Laisse le temps aux réponses en cours (ex. IA) avant de quitter.
+let pendingClose = false;
+rl.on('close', () => {
+  pendingClose = true;
+  setTimeout(() => process.exit(0), 200);
+});

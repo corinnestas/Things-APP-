@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mcp = path.join(root, 'src', 'mcp.js');
-const node = process.execPath;
+// Le Node privé d'Ordo (~/.ordo/runtime) s'il existe : Claude Desktop ne voit pas le PATH du Terminal.
+const ownNode = path.join(process.env.ORDO_DATA_DIR || path.join(os.homedir(), '.ordo'), 'runtime', 'node', 'bin', 'node');
+const node = fs.existsSync(ownNode) ? ownNode : process.execPath;
 const args = ['--disable-warning=ExperimentalWarning', mcp];
 
 // 1) Claude Desktop

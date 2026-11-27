@@ -1,113 +1,99 @@
 # Ordo
 
-Gestionnaire de tâches personnel qui reprend les fonctionnalités de Things 3, avec en plus :
+Gestionnaire de tâches personnel qui reprend les repères de Things 3 (À classer, Aujourd'hui, Ce soir, À venir, À tout moment, Un jour, Archive) et ajoute :
 
-- **Résumés et priorisation** : un point clair sur ce qui est en retard, prévu, à venir, et un classement « par quoi commencer » avec les raisons.
-- **Suivi du temps par projet** : minuteur sur une tâche ou un projet, ajout manuel, statistiques par projet, par jour et par tâche.
-- **Connecteur MCP** : Claude (Desktop ou Code) peut lire et piloter tes tâches, faire des résumés, prioriser, lancer des minuteurs.
-- **Import depuis Things 3** : toutes tes tâches, projets, zones, sections, tags, checklists, échéances, rappels et répétitions. Ré-importable sans doublon.
+- **Projets → missions → tâches** : tes grands projets (par exemple une entreprise, un bien, l'administratif) contiennent des missions, qui contiennent des tâches.
+- **IA locale** (Qwen via Ollama, rien ne quitte le Mac) : briefing du matin qui range ta journée tout seul, bilan du soir avec la prévision de demain, assistant qui agit dans l'app (« décale le notaire à lundi »), agent qui optimise une liste de tâches.
+- **Marquage IA** : tout ce que l'IA a écrit ou modifié apparaît avec un dégradé violet-rose et le badge ✦. Un clic sur « C'est la mienne ✓ » retire le marquage, et chaque action de l'IA peut être annulée.
+- **Dictée** : tu parles (« dans Agence je dois faire une publication LinkedIn et voir avec Alex les cartes de visite »), Whisper transcrit en local, l'IA découpe en tâches et les range dans le bon projet.
+- **Conseil et citation du jour** : une phrase sur la productivité le matin, une sur le repos et le fait de se ménager le soir.
+- **Notifications Mac** : priorités du jour, rappels, pauses après un long moment de travail, fin de session focus, bilan du soir.
+- **Rapport du jour, matrice des priorités, sessions focus, temps passé** par projet et par mission.
+- **Connecteur MCP** pour Claude Desktop et Claude Code, et **import Things 3**.
 
-Tout tourne en local sur ton Mac. Tes données sont dans un seul fichier : `~/.ordo/ordo.sqlite`.
-
-## Fonctionnalités
-
-| Things 3 | Ordo |
-|---|---|
-| À classer, Aujourd'hui (+ Ce soir), À venir, À tout moment, Un jour, Archive, Corbeille | ✅ mêmes vues |
-| Projets avec progression, sections (headings), notes, échéance, date de début | ✅ |
-| Zones (areas) regroupant projets et tâches | ✅ |
-| Tags, filtrage par tag | ✅ |
-| Checklists dans les tâches | ✅ |
-| Dates « Quand », échéances, rappels à heure fixe | ✅ (notifications quand Ordo est ouvert) |
-| Tâches répétitives | ✅ jour / semaine / mois / année, tous les N |
-| Recherche rapide (⌘K) | ✅ insensible aux accents, crée une tâche si rien n'est trouvé |
-| Saisie rapide | ✅ `Appeler Marie #travail !! @demain` |
-| Glisser-déposer | ✅ réordonner, déplacer vers un projet / une zone / Aujourd'hui… |
-| Priorités | ➕ aucune / basse / moyenne / haute |
-| Résumé & priorités | ➕ |
-| Temps passé par projet | ➕ |
-| Connecteur MCP pour Claude | ➕ |
+Tes données sont dans un seul fichier : `~/.ordo/ordo.sqlite`.
 
 ## Installation sur Mac
 
-1. Installe **Node.js 22.13 ou plus récent** (la version LTS proposée convient) depuis <https://nodejs.org/fr/download>, ou avec Homebrew : `brew install node`.
-2. Récupère le dossier `ordo` (clone GitHub ou copie) où tu veux, par exemple `~/Ordo`.
-3. Double-clique sur **`Lancer Ordo.command`**. Ordo s'ouvre dans ton navigateur sur <http://localhost:4747>.
-   (La première fois, macOS peut demander confirmation : clic droit → Ouvrir.)
+1. Installe **Node.js 22.13 ou plus récent** depuis <https://nodejs.org/fr/download> (ou un Node privé dans `~/.ordo/runtime/node`, que le lanceur trouve tout seul).
+2. Récupère le dossier `ordo` où tu veux, par exemple `~/Ordo`.
+3. Double-clique sur **`Lancer Ordo.command`**. Ordo s'ouvre sur <http://localhost:4747>. (La première fois : clic droit → Ouvrir.)
 
-En ligne de commande, c'est pareil : `npm start`. Aucune dépendance à installer (`npm install` n'est pas nécessaire).
+Aucune dépendance à installer : pas de `npm install`.
+
+### Démarrage automatique
+
+Dans **Réglages → Démarrage automatique**, active l'interrupteur. Ou dans le Terminal :
+
+```bash
+node scripts/autostart.js on       # Ordo + Ollama démarrent avec ta session
+node scripts/autostart.js status   # état
+node scripts/autostart.js off      # retirer
+```
+
+Ça crée deux LaunchAgents dans `~/Library/LaunchAgents` (aucun mot de passe administrateur). Ollama y est lancé avec `OLLAMA_FLASH_ATTENTION=1` et `OLLAMA_KV_CACHE_TYPE=q8_0`, qui accélèrent un gros modèle et réduisent la mémoire du contexte. Journaux : `~/.ordo/server.log` et `~/.ordo/ollama.log`.
+
+## IA locale
+
+Ordo parle à [Ollama](https://ollama.com) sur `http://127.0.0.1:11434`. Modèle par défaut : `qwen3.6:27b-q4_K_M` (modifiable dans les réglages).
+
+Ce qui la rend efficace avec un modèle local :
+
+- **Sorties structurées** : chaque demande impose un schéma JSON (grammaire contrainte par Ollama), avec des références courtes (T1, T2…) et des listes fermées pour les projets et les actions. Pas de texte à re-analyser, pas d'invention de tâches.
+- **Contexte compact** : seules les tâches utiles sont envoyées, en une ligne chacune, avec un budget de tokens. Les faits (échéances, retards) sont calculés par Ordo, pas par le modèle.
+- **Réponses courtes** : le briefing ne contient que l'essentiel (titre, 3 priorités, plan matin / après-midi / soir, à reporter, un conseil). Ordo met le tout en forme.
+- **En arrière-plan** : le briefing est préparé à partir de 8 h (ou à l'ouverture d'Ordo), le bilan du soir à l'heure du rapport. Tu n'attends pas.
+- **Réflexion désactivée** (`think: false`), température basse, une seule demande à la fois, prompts système stables pour réutiliser le cache.
+- **Repli sans IA** : si Ollama ne répond pas, Ordo produit quand même un briefing calculé.
+
+Sur un Mac avec 24 Go, un modèle de 27B est lent (quelques tokens par seconde). Pour lui laisser plus de mémoire GPU, tu peux lancer toi-même `sudo sysctl iogpu.wired_limit_mb=20480` (à refaire après chaque redémarrage).
+
+### Dictée
+
+Le micro (barre du bas, ou touche **D**) enregistre en 16 kHz et envoie l'audio à `whisper-cli` ([whisper.cpp](https://github.com/ggml-org/whisper.cpp)) en local. Ordo cherche le binaire dans `~/.ordo/runtime/whisper/` puis dans le PATH, et le modèle dans `~/.ordo/models/`. Sans Whisper, la dictée du navigateur prend le relais.
 
 ## Importer tes données Things
 
-Dans Ordo : **Réglages & import → Importer**. La base de Things est trouvée automatiquement.
+**Réglages & import → Importer**, ou `npm run import-things`. Les zones Things deviennent des projets Ordo, les projets Things des missions. Ré-importable sans doublon.
 
-Ou en ligne de commande : `npm run import-things`.
-
-Si macOS refuse l'accès (« Operation not permitted »), ouvre **Réglages Système → Confidentialité et sécurité → Accès complet au disque**, autorise **Terminal**, puis relance Ordo. Things n'est jamais modifié : Ordo lit une copie de sa base.
-
-Tu peux ré-importer autant de fois que tu veux pendant la transition : les éléments déjà importés sont mis à jour, pas dupliqués.
+Si macOS refuse l'accès (« Operation not permitted ») : **Réglages Système → Confidentialité et sécurité → Accès complet au disque**, autorise **Terminal** (ou l'app qui lance Ordo), puis relance Ordo. Things n'est jamais modifié.
 
 ## Connecteur MCP (Claude)
 
-Une seule commande ajoute Ordo à **Claude Desktop** et à **Claude Code** (si installé) :
-
 ```bash
-npm run setup-mcp
+node scripts/setup-mcp.js
 ```
 
-Puis redémarre Claude Desktop. À la main, ça donne :
+Ajoute Ordo à **Claude Desktop** et à **Claude Code** (si installé), puis redémarre Claude Desktop. La page **Réglages** affiche aussi la configuration avec les bons chemins. Ce que Claude crée ou modifie porte le marquage IA.
 
-- Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_config.json`) :
+Outils : `list_tasks`, `get_task`, `create_task`, `create_tasks`, `update_task`, `complete_task`, `cancel_task`, `reopen_task`, `trash_task`, `checklist`, `list_projects`, `get_project`, `create_project`, `update_project`, `list_areas`, `create_area`, `list_tags`, `search`, `get_summary`, `prioritize`, `start_timer`, `stop_timer`, `get_timer`, `log_time`, `time_report`, `import_things`, `daily_report`, `eisenhower_matrix`, `start_focus`, `ai_briefing`, `ai_command`, `ai_actions`, `ai_undo`, `quote_of_day`, `get_settings`, `update_settings`.
 
-  ```json
-  {
-    "mcpServers": {
-      "ordo": {
-        "command": "/chemin/vers/node",
-        "args": ["--disable-warning=ExperimentalWarning", "/chemin/vers/ordo/src/mcp.js"]
-      }
-    }
-  }
-  ```
+Dans l'API, « area » correspond à un projet Ordo et « project » à une mission.
 
-- Claude Code : `claude mcp add ordo -s user -- node --disable-warning=ExperimentalWarning /chemin/vers/ordo/src/mcp.js`
+## Raccourcis
 
-La page **Réglages** d'Ordo affiche ces commandes avec les bons chemins.
-
-Le connecteur lit et écrit la même base que l'app : pas besoin que l'app soit ouverte.
-
-### Outils disponibles
-
-`list_tasks`, `get_task`, `create_task`, `create_tasks`, `update_task`, `complete_task`, `cancel_task`, `reopen_task`, `trash_task`, `checklist`, `list_projects`, `get_project`, `create_project`, `update_project`, `list_areas`, `create_area`, `list_tags`, `search`, `get_summary`, `prioritize`, `start_timer`, `stop_timer`, `get_timer`, `log_time`, `time_report`, `import_things`.
-
-Exemples à demander à Claude :
-
-- « Fais-moi le point sur ma journée. »
-- « Par quoi je devrais commencer ? Mets les 3 premières dans Aujourd'hui. »
-- « Combien de temps j'ai passé sur chaque projet ce mois-ci ? »
-- « Crée un projet Déménagement avec les sections Cartons et Administratif, et 5 tâches pour démarrer. »
-- « Lance le minuteur sur Refonte du site. »
-
-## Comment la priorisation fonctionne
-
-Chaque tâche disponible reçoit un score : retard sur l'échéance (le plus fort), échéance proche, priorité choisie, prévue aujourd'hui ou repoussée depuis plusieurs jours, tags comme `urgent` / `important` / `prioritaire`, ancienneté, tâche déjà commencée. Ordo affiche le classement avec les raisons. Avec le connecteur MCP, Claude peut s'en servir pour proposer un plan et l'appliquer.
+- **⌘1 … ⌘6** (ou ⌥1…⌥6) : À classer, Aujourd'hui, À venir, À tout moment, Un jour, Archive
+- **N** ou **Espace** : nouvelle tâche · **⌘F** ou **/** : recherche · **D** : dicter · **I** : demander à l'IA
+- Tâche sélectionnée : **T** Aujourd'hui · **E** Ce soir · **R** À tout moment · **O** Un jour · **F** focus · **⌘↩** terminer
+- Saisie rapide : `Appeler Marie #travail !! @demain`
 
 ## Développement
 
 ```bash
-npm test        # tests (logique, import Things)
+npm test        # tests (logique, import Things, IA avec un faux Ollama)
 npm start       # serveur web sur le port 4747 (PORT=xxxx pour changer)
 npm run mcp     # serveur MCP en stdio
 ```
 
-Variables utiles : `ORDO_DB` (chemin de la base), `ORDO_DATA_DIR`, `PORT`.
+Variables : `ORDO_DB`, `ORDO_DATA_DIR`, `PORT`, `ORDO_NO_NATIVE_NOTIFY=1` (pas de notification macOS).
 
-Structure :
-
-- `src/db.js` : schéma SQLite (module `node:sqlite` intégré à Node).
-- `src/store.js` : logique métier (vues, projets, tâches, minuteurs…).
-- `src/insights.js` : résumés et priorisation.
-- `src/server.js` : API JSON + interface web.
-- `src/mcp.js` : serveur MCP.
-- `src/import-things.js` : import depuis Things 3.
+- `src/db.js` : schéma SQLite (`node:sqlite`).
+- `src/store.js` : logique métier.
+- `src/insights.js` : résumés, priorisation, matrice, rapport du jour.
+- `src/ai.js` : IA locale (Ollama, Whisper), briefings, assistant, dictée, annulation.
+- `src/notifier.js`, `src/sensor.js` : notifications et capteur d'activité (facultatif).
+- `src/quotes.js` : citations du matin et du soir.
+- `src/server.js` : API JSON + interface web. `src/mcp.js` : serveur MCP.
+- `src/import-things.js` : import Things 3.
+- `scripts/` : démarrage automatique, installation du connecteur MCP.
 - `public/` : interface (HTML, CSS, JavaScript sans framework).

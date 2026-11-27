@@ -153,12 +153,16 @@ export function summarize(store, { days = 7 } = {}) {
     L.push('', '## Planifié cette semaine');
     for (const t of scheduledSoon.slice(0, 10)) L.push(`- ${frDate(t.start_date)} : ${t.title}${ctx(t)}`);
   }
+  if (time.areas.length) {
+    L.push('', `## Temps passé par projet (${days} derniers jours)`);
+    for (const a of time.areas.slice(0, 8)) L.push(`- ${a.area_title} : ${a.human} (${Math.round(a.share * 100)} %)`);
+  }
   if (time.projects.length) {
-    L.push('', `## Temps passé (${days} derniers jours)`);
-    for (const p of time.projects.slice(0, 8)) L.push(`- ${p.project_title} : ${p.human} (${Math.round(p.share * 100)} %)`);
+    L.push('', '## Temps par mission');
+    for (const p of time.projects.slice(0, 8)) L.push(`- ${p.project_title} : ${p.human}`);
   }
   if (stalled.length) {
-    L.push('', '## Projets sans prochaine action');
+    L.push('', '## Missions sans prochaine action');
     for (const p of stalled.slice(0, 8)) L.push(`- ${p.title}`);
   }
   if (inbox.length > 5) L.push('', `💡 ${inbox.length} éléments attendent dans « À classer » : un tri rapide aiderait.`);
@@ -172,8 +176,12 @@ export function summarize(store, { days = 7 } = {}) {
     scheduled_this_week: scheduledSoon.map(brief),
     top_priorities: top,
     completed_recently: completed.slice(0, 30).map(brief),
-    time: { total: time.total_human, projects: time.projects.map((p) => ({ project: p.project_title, time: p.human, seconds: p.seconds })) },
-    stalled_projects: stalled.map((p) => p.title),
+    time: {
+      total: time.total_human,
+      projects: time.areas.map((a) => ({ project: a.area_title, time: a.human, seconds: a.seconds })),
+      missions: time.projects.map((p) => ({ mission: p.project_title, project: p.area_title, time: p.human, seconds: p.seconds })),
+    },
+    stalled_missions: stalled.map((p) => p.title),
     text: L.join('\n'),
   };
 }
@@ -208,3 +216,142 @@ export function frDate(iso) {
 }
 
 export { humanDuration };
+
+// ---------- Matrice urgent / important (Eisenhower) ----------
+const IMPORTANT_TAGS = ['important', 'prioritaire', 'priorite', 'priority', 'cle', 'key'];
+
+export function eisenhower(store) {
+  const today = store.today();
+  const seen = new Map();
+  for (const v of ['today', 'anytime', 'inbox', 'upcoming']) for (const t of store.listTasks({ view: v })) seen.set(t.id, t);
+  const q = { do: [], plan: [], delegate: [], later: [] };
+  for (const t of seen.values()) {
+    const tags = (t.tags || []).map(normalize);
+    const important = t.priority >= 2 || tags.some((x) => IMPORTANT_TAGS.includes(x));
+    const dl = t.deadline ? daysBetween(today, t.deadline) : null;
+    const urgent = (dl !== null && dl <= 2) || tags.some((x) => URGENT_TAGS.includes(x) && !IMPORTANT_TAGS.includes(x));
+    const key = urgent && important ? 'do' : important ? 'plan' : urgent ? 'delegate' : 'later';
+    q[key].push({ ...t, ...scoreTask(t, today) });
+  }
+  for (const k of Object.keys(q)) q[k].sort((a, b) => b.score - a.score);
+  return q;
+}
+
+// ---------- Rapport journalier de productivité ----------
+export function dailyReport(store, { date } = {}) {
+  const day = date || store.today();
+  const isToday = day === store.today();
+  const settings = store.getSettings();
+  const inDay = (iso) => iso && new Date(iso).toLocaleDateString('sv-SE') === day;
+
+  const logbook = store.listTasks({ view: 'logbook', limit: 5000 });
+  const completed = logbook.filter((t) => t.status === 'completed' && inDay(t.completed_at));
+  const canceled = logbook.filter((t) => t.status === 'canceled' && inDay(t.completed_at));
+  const remainingToday = isToday ? store.listTasks({ view: 'today' }) : [];
+  const created = store.db.prepare('SELECT created_at FROM tasks WHERE trashed = 0').all().filter((r) => inDay(r.created_at)).length;
+  const planned = completed.length + remainingToday.length;
+  const overdue = store.counts().overdue;
+
+  const time = store.timeReport({ from: day, to: day });
+  const activity = store.activityForDay(day);
+  const active = activity.filter((a) => !a.idle);
+  const apps = {};
+  for (const a of active) if (a.app) apps[a.app] = (apps[a.app] || 0) + 1;
+  const hours = Array.from({ length: 24 }, () => 0);
+  for (const a of active) hours[new Date(a.minute).getHours()] += 1;
+  for (const e of store.timeEntries({ from: day, to: day })) {
+    if (activity.length) break; // si le capteur tourne, on s'en sert pour la répartition horaire
+    const start = new Date(e.started_at);
+    const end = new Date(start.getTime() + (e.duration_seconds || 0) * 1000);
+    for (let t = start.getTime(); t < end.getTime(); t += 60000) hours[new Date(t).getHours()] += 1;
+  }
+
+  const worked = Math.max(time.total_seconds, active.length * 60);
+  const goal = (settings.daily_focus_goal_minutes || 240) * 60;
+  const focusPart = Math.min(1, worked / goal);
+  const taskPart = planned ? completed.length / planned : completed.length ? 1 : 0;
+  const overduePart = 1 - Math.min(1, overdue / 5);
+  const score = Math.round(100 * (0.4 * focusPart + 0.4 * taskPart + 0.2 * overduePart));
+  const quiet = !planned && !completed.length && !worked;
+  const label = quiet ? 'Journée calme' : score >= 80 ? 'Excellente journée' : score >= 60 ? 'Bonne journée' : score >= 40 ? 'Journée correcte' : 'Journée difficile';
+
+  // Moyenne des 7 jours précédents (tâches terminées et temps suivi)
+  const prev = [];
+  for (let i = 1; i <= 7; i++) {
+    const d = addDays(day, -i);
+    const n = logbook.filter((t) => t.status === 'completed' && t.completed_at && new Date(t.completed_at).toLocaleDateString('sv-SE') === d).length;
+    prev.push({ day: d, completed: n, seconds: store.timeReport({ from: d, to: d }).total_seconds });
+  }
+  const avgCompleted = prev.reduce((s, p) => s + p.completed, 0) / 7;
+  const avgSeconds = prev.reduce((s, p) => s + p.seconds, 0) / 7;
+  const tomorrow = store.listTasks({ view: 'upcoming' }).filter((t) => t.start_date === addDays(day, 1));
+  const firstActive = active[0]?.minute;
+  const lastActive = active.at(-1)?.minute;
+  const hm = (iso) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const peak = hours.indexOf(Math.max(...hours));
+
+  const L = [];
+  L.push(`# Rapport du ${frDate(day)}`);
+  L.push('', `**${label}** · score ${score}/100`);
+  L.push('');
+  L.push(`- **Tâches terminées** : ${completed.length}${planned ? ` sur ${planned} prévues (${Math.round(taskPart * 100)} %)` : ''}${avgCompleted ? ` · moyenne 7 j : ${avgCompleted.toFixed(1)}` : ''}`);
+  L.push(`- **Temps suivi** : ${humanDuration(time.total_seconds)}${avgSeconds ? ` · moyenne 7 j : ${humanDuration(avgSeconds)}` : ''}`);
+  if (time.focus_sessions) L.push(`- **Sessions focus** : ${time.focus_sessions} (${humanDuration(time.focus_seconds)})`);
+  if (active.length) L.push(`- **Temps actif sur le Mac** : ${humanDuration(active.length * 60)}${firstActive ? ` (de ${hm(firstActive)} à ${hm(lastActive)})` : ''}`);
+  if (hours.some(Boolean)) L.push(`- **Pic d'activité** : ${peak} h – ${peak + 1} h`);
+  L.push(`- **Nouvelles tâches** : ${created} · **en retard** : ${overdue}`);
+  if (time.areas.length) {
+    L.push('', '## Temps par projet');
+    for (const a of time.areas) L.push(`- ${a.area_title} : ${a.human} (${Math.round(a.share * 100)} %)`);
+  }
+  if (time.projects.length) {
+    L.push('', '## Temps par mission');
+    for (const p of time.projects.slice(0, 10)) L.push(`- ${p.project_title}${p.area_title ? ` (${p.area_title})` : ''} : ${p.human}`);
+  }
+  if (completed.length) {
+    L.push('', '## Terminé');
+    for (const t of completed.slice(0, 25)) L.push(`- ${t.title}${t.project_title ? ` — ${t.project_title}` : t.area_title ? ` — ${t.area_title}` : ''}`);
+  }
+  if (remainingToday.length) {
+    L.push('', '## Reste à faire');
+    for (const t of remainingToday.slice(0, 15)) L.push(`- ${t.title}${t.project_title ? ` — ${t.project_title}` : ''}`);
+  }
+  const topApps = Object.entries(apps).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  if (topApps.length) {
+    L.push('', '## Applications les plus utilisées');
+    for (const [app, m] of topApps) L.push(`- ${app} : ${humanDuration(m * 60)}`);
+  }
+  if (tomorrow.length) {
+    L.push('', '## Prévu demain');
+    for (const t of tomorrow.slice(0, 10)) L.push(`- ${t.title}${t.project_title ? ` — ${t.project_title}` : ''}`);
+  }
+  const tips = [];
+  if (worked < goal / 2 && isToday) tips.push(`Moins de la moitié de ton objectif de ${humanDuration(goal)} de travail suivi : lance le minuteur ou une session focus pour mieux mesurer.`);
+  if (overdue) tips.push(`${overdue} tâche${overdue > 1 ? 's' : ''} en retard : replanifie-les ou abandonne-les pour alléger demain.`);
+  if (remainingToday.length > 5) tips.push(`${remainingToday.length} tâches restent pour aujourd'hui : choisis-en 3 pour demain et repousse le reste.`);
+  if (time.focus_seconds > 2 * 3600 && time.focus_sessions >= 4) tips.push('Belle concentration : pense à une vraie coupure ce soir.');
+  if (tips.length) {
+    L.push('', '## Conseils');
+    for (const t of tips) L.push(`- ${t}`);
+  }
+
+  return {
+    date: day,
+    score,
+    label,
+    completed: completed.map((t) => ({ id: t.id, title: t.title, project: t.project_title, area: t.area_title })),
+    canceled: canceled.length,
+    planned,
+    remaining_today: remainingToday.map((t) => ({ id: t.id, title: t.title, project: t.project_title })),
+    created,
+    overdue,
+    time: { total: time.total_human, total_seconds: time.total_seconds, focus_seconds: time.focus_seconds, focus_sessions: time.focus_sessions, areas: time.areas, projects: time.projects },
+    activity: active.length ? { active_seconds: active.length * 60, idle_minutes: activity.length - active.length, first: firstActive, last: lastActive, apps: topApps.map(([app, m]) => ({ app, seconds: m * 60 })) } : null,
+    hours,
+    average_7_days: { completed: avgCompleted, seconds: avgSeconds },
+    history: prev.reverse(),
+    tomorrow: tomorrow.map((t) => ({ id: t.id, title: t.title, project: t.project_title })),
+    tips,
+    text: L.join('\n'),
+  };
+}
